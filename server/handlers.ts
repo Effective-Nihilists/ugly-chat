@@ -214,9 +214,7 @@ export function createChatHandlers(
       // Bot members to greet: ids in the `bots` field PLUS a DM's bot
       // participant (e.g. the canonical Ugly Bot in `<botId>+<userId>`).
       const greetIds = new Set<string>(
-        Object.keys((input.bots ?? {}) as Record<string, unknown>).filter(
-          isBot,
-        ),
+        Object.keys(input.bots ?? {}).filter(isBot),
       );
       if (id.includes("+")) {
         for (const p of id.split("+").filter(Boolean)) {
