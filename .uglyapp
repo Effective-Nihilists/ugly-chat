@@ -5,7 +5,7 @@
     "workerName": "ugly-chat",
     "workerUrl": "https://ugly-chat.justin-mann.workers.dev",
     "cloudflareSubdomain": "justin-mann",
-    "neonProjectId": "sweet-recipe-62072924",
+    "neonProjectId": "",
     "cloudflareAccountId": "9edc7fbe4a55b0b6489df8e7a120526c",
     "r2BucketName": "ugly-chat",
     "appDomain": "ugly.chat",
@@ -18,7 +18,7 @@
       "push": "",
       "search": ""
     },
-    "lastDeployedAt": "2026-11-07T01:42:48.678Z"
+    "lastDeployedAt": "2026-12-17T16:37:12.696Z"
   },
   "name": "ugly-chat",
   "description": "Text and video chat with real people and AI bots, all in one place. Cheap, capable models run by default so everyday conversations cost next to nothing, with premium models a single tap away when you need more horsepower. Build your own bot personas with custom instructions, personalities, and avatars, drop them into group chats, and only ever pay for what you actually use. It's messaging, AI assistance, and bot-building rolled into one fast, no-frills app — powerful when you want it, dead simple when you don't.",
