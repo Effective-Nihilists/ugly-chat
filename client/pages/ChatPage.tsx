@@ -1133,6 +1133,9 @@ export default function ChatPage({
   const [title, setTitle] = useState("Conversation");
   const [convImage, setConvImage] = useState<unknown>(null);
   const [profiles, setProfiles] = useState<Record<string, ChatUser>>({});
+  // Bumped after a profilesGet that died with the socket, once it is back, so
+  // the resolve effect below runs again instead of leaving raw ids on screen.
+  const [profilesRetry, setProfilesRetry] = useState(0);
   // Conversation members + live call participants — people we must be able to
   // NAME even if they've never sent a message (e.g. they just joined your call).
   const [rosterIds, setRosterIds] = useState<string[]>([]);
@@ -1434,6 +1437,7 @@ export default function ChatPage({
       (id) => id && id !== "global" && !profiles[id],
     );
     if (unknown.length === 0) return;
+    let cancelled = false;
     void socket
       .request("profilesGet", { userIds: unknown })
       .then((res) => {
@@ -1475,9 +1479,26 @@ export default function ChatPage({
         });
       })
       .catch((err: unknown) => {
+        // A dropped socket is a transient the page recovers from: wait for the
+        // reconnect and ask again. Anything else is a real failure.
+        if (/WebSocket disconnected|not connected/i.test(String(err))) {
+          console.warn("[ChatPage] profilesGet interrupted, retrying", err);
+          // Long wait: an unfocused tab idle-disconnects and only comes back
+          // when the user returns to it.
+          void socket
+            .waitForConnection(30 * 60_000)
+            .then(() => {
+              if (!cancelled) setProfilesRetry((n) => n + 1);
+            })
+            .catch(() => undefined);
+          return;
+        }
         console.error("[ChatPage] profilesGet failed", err);
       });
-  }, [messages, rosterIds, profiles, socket, userId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [messages, rosterIds, profiles, socket, userId, profilesRetry]);
 
   // Derive the conversation's bot id (drives the ⋯ menu + starter buttons).
   // Covered cases: a `bc-<botId>-<userId>` custom-bot room, the canonical Ugly
