@@ -24,6 +24,26 @@ import { resolveProfiles } from "./profiles";
 import type { TypedDB } from "ugly-app/shared";
 import { collections } from "../shared/collections";
 
+/**
+ * The engine's string table. ugly-app's conversation engine formats the
+ * per-recipient notification text with `strings.notificationMessageFormat`
+ * (and `notificationReactionFormat` for reactions) on EVERY message that has
+ * another member. Until 2026-12-18 we supplied no `getStrings`, so the engine
+ * got `{}` and passed `undefined` as the format. sprintf-js tolerated that
+ * (returned ""); ugly-app 0.1.1153 replaced it with a local `formatString`
+ * that calls `format.replace(...)`, so every such post threw
+ * `Cannot read properties of undefined (reading 'replace')` (prod 2026-12-18
+ * 08:05: the coach bot's daily challenge via /app/message/create).
+ * Supplying the formats keeps message create working on any ugly-app version.
+ */
+export const ENGINE_STRINGS = {
+  /** args: sender name, message text */
+  notificationMessageFormat: "%s: %s",
+  /** args: reactor name, reaction icon, message text */
+  notificationReactionFormat: "%s reacted %s to \"%s\"",
+  emailOpenChat: "Open chat",
+} as const;
+
 export function wireEngineDeps(getDb: () => TypedDB): void {
   const convDeps: ConversationDeps = {
     get db() {
@@ -51,6 +71,7 @@ export function wireEngineDeps(getDb: () => TypedDB): void {
         ? { _id: userId, name: p.name, isBot: p.isBot, avatar: p.avatar }
         : { _id: userId, name: userId.slice(0, 8), isBot: false };
     },
+    getStrings: () => ENGINE_STRINGS,
     // eslint-disable-next-line @typescript-eslint/require-await
     async userPrivateGet(userId: string) {
       return { _id: userId };
