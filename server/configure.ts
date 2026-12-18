@@ -40,7 +40,7 @@ export const ENGINE_STRINGS = {
   /** args: sender name, message text */
   notificationMessageFormat: "%s: %s",
   /** args: reactor name, reaction icon, message text */
-  notificationReactionFormat: "%s reacted %s to \"%s\"",
+  notificationReactionFormat: '%s reacted %s to "%s"',
   emailOpenChat: "Open chat",
 } as const;
 

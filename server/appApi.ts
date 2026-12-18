@@ -252,8 +252,7 @@ export function registerAppApi(
     const result = await appMessageCreate(
       { appId: id.appId, conversationId, asUserId, message },
       {
-        getConversation: (cid) =>
-          getDb().getDoc(collections.conversation, cid),
+        getConversation: (cid) => getDb().getDoc(collections.conversation, cid),
         canAccess: (conv) => appCanAccess(getDb, conv, id.appId),
         getMessage: (docId) => getDb().getDoc(collections.message, docId),
         createMessage: (input, author) =>
