@@ -23,6 +23,10 @@ import { dbDefaults, defaultAvatar } from "ugly-app/shared";
 import { nanoid } from "nanoid";
 import { collections } from "../shared/collections";
 import type { DbSurface } from "./handlers";
+import {
+  clientConversation,
+  setConversationWebhook,
+} from "./conversationWebhook";
 import { fireMessageWebhooks } from "./webhooks";
 import { unfurlMessageLinks } from "./linkPreview";
 import { appMessageCreate } from "./appMessageCreate";
@@ -211,21 +215,25 @@ export function registerAppApi(
       creator,
     );
 
-    // The engine persists a fixed field set, so patch the cross-app fields onto
-    // the conversation doc afterwards.
+    // The engine persists a fixed field set, so patch the owning app onto the
+    // conversation doc afterwards. The webhook URL and secret go to the
+    // server-only conversationWebhook collection: members read the
+    // conversation row (server/conversationWebhook.ts).
     const conv = await getDb().getDoc(collections.conversation, convId);
     if (conv) {
       await getDb().setDoc(collections.conversation, {
-        ...conv,
+        ...clientConversation(conv),
         appId: id.appId,
-        ...(typeof body.webhookUrl === "string"
-          ? { webhookUrl: body.webhookUrl }
-          : {}),
-        ...(typeof body.webhookSecret === "string"
-          ? { webhookSecret: body.webhookSecret }
-          : {}),
         ...dbDefaults(),
       });
+      if (typeof body.webhookUrl === "string" && body.webhookUrl) {
+        await setConversationWebhook(
+          getDb(),
+          convId,
+          body.webhookUrl,
+          typeof body.webhookSecret === "string" ? body.webhookSecret : null,
+        );
+      }
     }
     return c.json({ conversationId: convId });
   });

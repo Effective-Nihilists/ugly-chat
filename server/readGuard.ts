@@ -10,7 +10,8 @@
  *
  * Rules (a read that does not fit a rule is refused):
  * - conversation: a member, or a conversation that does not exist yet (the
- *   client checks before creating), or the shared Demo Room.
+ *   client checks before creating), or the shared Demo Room; never a row
+ *   that still carries a webhook secret (server/conversationWebhook.ts).
  * - message, messageReaction: a filter on one `conversationId` (or a doc id
  *   `<conversationId>:<messageId>`) the caller is a member of.
  * - conversationUser: the caller's own rows (`userId`), or one conversation's
@@ -27,6 +28,7 @@
  *   through these routes; server code reads them directly.
  */
 import { collections } from "../shared/collections";
+import { hasLegacyWebhook } from "./conversationWebhook";
 import type { DbSurface } from "./handlers";
 
 export interface ReadInput {
@@ -45,6 +47,7 @@ const SERVER_ONLY = new Set([
   "bot",
   "chatFileFragment",
   "collabDoc",
+  "conversationWebhook",
   "emailQuota",
   "todo",
 ]);
@@ -112,17 +115,21 @@ export function createChatReadGuard(
     }
 
     if (collection === "conversation") {
-      if (operation !== "doc") {
-        const cid = asString(input.filter?._id);
-        return cid !== null && isMember(cid, userId);
-      }
-      const cid = asString(input.id);
+      const cid = asString(
+        operation === "doc" ? input.id : input.filter?._id,
+      );
       if (!cid) return false;
+      // A row written before the webhook moved to conversationWebhook still
+      // carries the signing secret: never serve it. conversationLoad moves
+      // it first (server/conversationWebhook.ts).
+      const row = await getDb().getDoc(collections.conversation, cid);
+      if (row && hasLegacyWebhook(row)) return false;
+      if (operation !== "doc") return isMember(cid, userId);
       if (OPEN_ROOM_IDS.has(cid)) return true;
       if (await isMember(cid, userId)) return true;
       // Reading an id nobody holds yet answers null and reveals nothing; the
       // client checks this before creating a conversation it owns.
-      return !(await getDb().getDoc(collections.conversation, cid));
+      return !row;
     }
 
     // message, messageReaction

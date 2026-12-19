@@ -226,6 +226,15 @@ export const EmailQuotaSchema = z.object({
 });
 export type EmailQuota = InferDocType<typeof EmailQuotaSchema>;
 
+/** A conversation's outbound webhook (cross-app API), kept apart from the
+ *  conversation row because members read that row: `secret` HMAC-signs the
+ *  events ugly.chat posts to the app. `_id` = conversationId. Server-only. */
+export const ConversationWebhookSchema = z.object({
+  url: z.string(),
+  secret: z.string().nullable(),
+});
+export type ConversationWebhook = InferDocType<typeof ConversationWebhookSchema>;
+
 // After adding a collection, run: npm run db:schema-gen && npm run db:migrate
 
 // Placeholder getter that marks `userPublic` as table-less (so schema-gen /
@@ -432,6 +441,18 @@ export const collections = defineCollections({
   },
   emailQuota: {
     schema: EmailQuotaSchema,
+    meta: {
+      cache: false,
+      trackable: false,
+      public: false,
+      cascadeFrom: null,
+      db: d1,
+    },
+  },
+  // Server-only: never served through the generic read routes
+  // (server/readGuard.ts). See server/conversationWebhook.ts.
+  conversationWebhook: {
+    schema: ConversationWebhookSchema,
     meta: {
       cache: false,
       trackable: false,

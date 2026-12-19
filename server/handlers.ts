@@ -67,12 +67,33 @@ import {
 } from "./resolveEmail";
 import { peopleSharingAConversation } from "./profileGate";
 import {
+  clientConversation,
+  moveLegacyWebhook,
+} from "./conversationWebhook";
+import {
   OPEN_ROOM_IDS,
   clientBot,
   mayCreateConversationId,
   memberRole,
   requireMember,
 } from "./readGuard";
+
+/**
+ * An engine result as a client may receive it: the conversation row (bare or
+ * under `conversation`) without its webhook URL or secret.
+ */
+function withClientConversation<T>(loaded: T): T {
+  if (!loaded || typeof loaded !== "object") return loaded;
+  const obj = loaded as Record<string, unknown>;
+  const inner = obj.conversation;
+  if (inner && typeof inner === "object") {
+    return {
+      ...obj,
+      conversation: clientConversation(inner as Record<string, unknown>),
+    } as T;
+  }
+  return clientConversation(obj) as T;
+}
 
 /** Only owners and members (not viewers) may add people to a conversation. */
 async function requireAdder(
@@ -283,7 +304,7 @@ export function createChatHandlers(
           console.error("[bots] first message failed", err);
         });
       }
-      return conv;
+      return withClientConversation(conv);
     },
 
     conversationLoad: async (userId, input) => {
@@ -298,9 +319,14 @@ export function createChatHandlers(
         !(await memberRole(getDb(), target, userId))
       )
         throw new Error("errorAccessDenied");
-      const loaded: unknown = await engineConversationLoad(
-        open ? input : { ...input, joinChat: false },
-        userId,
+      // Move a legacy row's webhook secret off the conversation before the
+      // client tracks it (server/conversationWebhook.ts).
+      await moveLegacyWebhook(getDb(), target);
+      const loaded: unknown = withClientConversation(
+        await engineConversationLoad(
+          open ? input : { ...input, joinChat: false },
+          userId,
+        ),
       );
       // Opening a conversation marks it read (zero unread + stamp viewed) and
       // un-hides it — app-created chats (e.g. Ugly Love) start `hidden`, so
@@ -1065,6 +1091,7 @@ export function createChatHandlers(
       // so this single delete removes the conversation from everyone's list and
       // wipes its messages. trackDocs delete-notifications update clients live.
       await db.deleteDoc(collections.conversation, input.conversationId);
+      await db.deleteDoc(collections.conversationWebhook, input.conversationId);
       return { ok: true };
     },
 

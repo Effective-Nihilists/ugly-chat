@@ -760,6 +760,35 @@
       }
     ]
   },
+  "emailQuota": {
+    "fields": {
+      "count": {
+        "type": "number",
+        "required": true
+      },
+      "day": {
+        "type": "string",
+        "required": true
+      },
+      "userId": {
+        "type": "string",
+        "required": true
+      }
+    }
+  },
+  "conversationWebhook": {
+    "fields": {
+      "secret": {
+        "type": "string",
+        "required": true,
+        "nullable": true
+      },
+      "url": {
+        "type": "string",
+        "required": true
+      }
+    }
+  },
   "bot": {
     "fields": {
       "appId": {

@@ -2,7 +2,8 @@
  * Outbound webhook delivery for the cross-app chat API.
  *
  * On every message event in a conversation we notify:
- *   - the conversation's own `webhookUrl` (observes ALL message events), and
+ *   - the conversation's own webhook (observes ALL message events; stored in
+ *     the server-only conversationWebhook collection), and
  *   - the `webhookUrl` of each BOT member (so the owning app generates the reply).
  *
  * Each POST body is HMAC-SHA256 signed with the respective `webhookSecret` and
@@ -11,12 +12,13 @@
  * loops, a bot's webhook is NOT fired for a message that bot itself authored.
  */
 import { collections } from "../shared/collections";
-import type { CollectionDef } from "ugly-app/shared";
 import { isBot } from "./bots";
+import {
+  getConversationWebhook,
+  type ConversationWebhookDb,
+} from "./conversationWebhook";
 
-interface WebhookDb {
-  getDoc<T>(collection: CollectionDef<T>, id: string): Promise<T | null>;
-}
+type WebhookDb = Pick<ConversationWebhookDb, "getDoc">;
 
 export type WebhookEventType =
   "message.created" | "message.updated" | "message.reacted";
@@ -91,9 +93,10 @@ export async function fireMessageWebhooks(
   const targets: Promise<void>[] = [];
 
   // 1. Conversation-level webhook (observes everything).
-  if (typeof conv.webhookUrl === "string" && conv.webhookUrl) {
+  const hook = await getConversationWebhook(db, conv);
+  if (hook) {
     targets.push(
-      post(conv.webhookUrl, conv.webhookSecret, {
+      post(hook.url, hook.secret ?? undefined, {
         ...base,
         target: "conversation",
       }),
