@@ -315,6 +315,14 @@ export function createChatHandlers(
     },
 
     conversationMessageCreate: async (userId, input) => {
+      // Posting is not a way in. The engine refuses a non-member only in
+      // `mode: 'private'` conversations; in any other mode (bot chats, which
+      // have guessable `bc-<bot>-<user>` ids, and every conversation created
+      // with the default "public" mode) it ADDS the poster as a member, after
+      // which the read guard serves them the whole history. Only the shared
+      // Demo Room may still be joined by posting.
+      if (!OPEN_ROOM_IDS.has(input.conversationId))
+        await requireMember(getDb(), input.conversationId, userId);
       const msg: unknown = await engineConversationMessageCreate(
         { ...input, message: { ...input.message } },
         userId,
@@ -401,6 +409,9 @@ export function createChatHandlers(
     },
 
     conversationMessageEdit: async (userId, input) => {
+      // A member who was removed may no longer edit what they wrote.
+      if (!OPEN_ROOM_IDS.has(input.conversationId))
+        await requireMember(getDb(), input.conversationId, userId);
       // The engine's edit ignores userId, so enforce "own messages only" here.
       const shortId = input.messageId.includes(":")
         ? input.messageId.split(":").slice(1).join(":")
