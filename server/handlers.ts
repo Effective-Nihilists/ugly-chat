@@ -65,6 +65,7 @@ import {
   type ResolveEnv,
   type ResolveResult,
 } from "./resolveEmail";
+import { peopleSharingAConversation } from "./profileGate";
 import {
   directConversationId,
   directConversationPeer,
@@ -539,9 +540,16 @@ export function createChatHandlers(
     realtimeRenegotiate: async (_userId, input) =>
       realtimeRenegotiate(input.sessionId, input.body),
 
-    profilesGet: async (_userId, input): Promise<{ profiles: Profile[] }> => ({
-      profiles: await resolveProfiles(getDb(), input.userIds),
-    }),
+    // Names only the caller and people who share a conversation with them;
+    // bots resolve for everyone. See server/profileGate.ts.
+    profilesGet: async (userId, input): Promise<{ profiles: Profile[] }> => {
+      const db = getDb();
+      const ids = input.userIds.slice(0, 100);
+      const allowed = await peopleSharingAConversation(db, userId, ids);
+      return {
+        profiles: await resolveProfiles(db, ids, (id) => allowed.has(id)),
+      };
+    },
 
     // ── Conversation list (sidebar / chat home) ────────────────────────────
     conversationListMine: async (
@@ -859,12 +867,9 @@ export function createChatHandlers(
       if (r.status !== "found") return { status: "invite" as const };
       // Never the person's name or picture: that would tell the caller whose
       // address they typed (and that it has an account).
-      return {
-        status: "found" as const,
-        userId: r.userId,
-        name: r.email,
-        avatarUrl: null,
-      };
+      // Nor the account id: with it the caller could add the person to a
+      // group of their own and read their name back.
+      return { status: "found" as const, name: r.email, avatarUrl: null };
     },
 
     userContacts: async (userId) => {
@@ -987,9 +992,40 @@ export function createChatHandlers(
     },
 
     // ── Email-keyed flows ────────────────────────────────────────────────────
+    // Answers only whether the address can be added; the id stays on the
+    // server (conversationMemberAddByEmail adds the person itself).
     resolveEmail: async (userId, input) => {
       await takeEmailQuota(getDb(), userId, 1);
-      return resolveEmailToUser(input.email, getEnv());
+      const r = await resolveEmailToUser(input.email, getEnv());
+      return r.status === "found"
+        ? { status: "found" as const }
+        : { status: "invite" as const, email: r.email };
+    },
+
+    conversationMemberAddByEmail: async (userId, input) => {
+      await takeEmailQuota(getDb(), userId, 1);
+      let r: ResolveResult;
+      try {
+        r = await resolveEmailToUser(input.email, getEnv());
+      } catch (err) {
+        if (/invalid email/i.test((err as Error).message))
+          return { status: "invalid" as const };
+        throw new Error(
+          "Couldn't look up that email address right now. Please try again.",
+        );
+      }
+      if (r.status !== "found") return { status: "invite" as const };
+      await engineConversationUserAdd(
+        {
+          conversationId: input.conversationId,
+          userId: r.userId,
+          role: input.role ?? "member",
+          visibility: "visible",
+        },
+        userId,
+      );
+      await postSystemMessage(input.conversationId, "memberAdd", r.userId);
+      return { status: "added" as const };
     },
 
     conversationCreateDirect: async (userId, input) => {

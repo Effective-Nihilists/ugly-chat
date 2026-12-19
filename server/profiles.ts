@@ -31,6 +31,8 @@ const fallbackName = (id: string): string => id.slice(0, 8);
 export async function resolveProfiles(
   db: DbLike,
   userIds: string[],
+  /** When given, people (not bots) it refuses are left out of the answer. */
+  mayNamePerson?: (id: string) => boolean,
 ): Promise<Profile[]> {
   const ids = [...new Set(userIds)].filter(Boolean).slice(0, 100);
   const out: Profile[] = [];
@@ -59,6 +61,7 @@ export async function resolveProfiles(
       out.push({ id, name: "Bot", avatar: defaultAvatar, isBot: true });
       continue;
     }
+    if (mayNamePerson && !mayNamePerson(id)) continue;
     humans.push(id);
   }
 

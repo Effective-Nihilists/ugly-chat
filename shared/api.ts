@@ -201,7 +201,6 @@ export const requests = defineRequests({
     input: z.object({ email: z.string() }),
     output: z.object({
       status: z.enum(["found", "invite", "invalid"]),
-      userId: z.string().optional(),
       name: z.string().optional(),
       avatarUrl: z.string().nullable().optional(),
     }),
@@ -266,14 +265,21 @@ export const requests = defineRequests({
   resolveEmail: authReq({
     input: z.object({ email: z.string() }),
     output: z.union([
-      z.object({
-        status: z.literal("found"),
-        userId: z.string(),
-        name: z.string(),
-      }),
+      z.object({ status: z.literal("found") }),
       z.object({ status: z.literal("invite"), email: z.string() }),
     ]),
     rateLimit: { max: 30, window: 60 },
+  }),
+  // Add the person at `email` to a conversation. The account id never
+  // reaches the client (it could be used to read a stranger's name).
+  conversationMemberAddByEmail: authReq({
+    input: z.object({
+      conversationId: z.string(),
+      email: z.string(),
+      role: z.enum(["owner", "member", "viewer"]).optional(),
+    }),
+    output: z.object({ status: z.enum(["added", "invite", "invalid"]) }),
+    rateLimit: { max: 20, window: 60 },
   }),
   // Start (or reuse) a 1:1 with the person at `email`. Unknown email → invite.
   conversationCreateDirect: authReq({

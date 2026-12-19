@@ -168,17 +168,17 @@ export default function ChatSettingsPage({
     }
     setStatus(null);
     try {
-      const r = (await socket.request("resolveEmail", { email: e })) as
-        | { status: "found"; userId: string; name: string }
-        | { status: "invite"; email: string };
-      if (r.status === "found") {
-        await socket.request("conversationMemberAdd", {
-          conversationId: id,
-          userId: r.userId,
-          role: "member",
-        });
-        setStatus(`Added ${r.name}`);
+      const r = (await socket.request("conversationMemberAddByEmail", {
+        conversationId: id,
+        email: e,
+        role: "member",
+      })) as { status: "added" | "invite" | "invalid" };
+      if (r.status === "added") {
+        setStatus(`Added ${e}`);
         refetchMembers();
+      } else if (r.status === "invalid") {
+        setStatus("Enter a valid email");
+        return;
       } else {
         // No server endpoint to send a bare invite for an existing group, so a
         // re-create isn't right here — surface that the address isn't on yet.
