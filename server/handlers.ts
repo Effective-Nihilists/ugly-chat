@@ -95,6 +95,25 @@ async function resolveRecipient(
 }
 import { sendInviteEmail } from "./invite";
 
+/**
+ * Tell a person added by email that they have a chat. ugly.bot answers every
+ * address with an account id (a stub when nobody holds it yet, claimed when
+ * they sign up and verify the address), so "found" no longer means "has an
+ * account" and the invite path alone would leave a newcomer unaware. The
+ * mail goes to the address the caller typed; best-effort.
+ */
+async function tellAddedByEmail(
+  email: string,
+  inviterId: string,
+  conversationId: string,
+): Promise<void> {
+  await sendInviteEmail(email, inviterId, conversationId).catch(
+    (err: unknown) => {
+      console.error("[invite] added-by-email notice failed", err);
+    },
+  );
+}
+
 // Server env access mirrors server/bots.ts (`globalThis.process.env`) — both
 // adapters expose ugly.bot creds there.
 function getEnv(): ResolveEnv {
@@ -840,7 +859,8 @@ export function createChatHandlers(
       return {
         status: "found" as const,
         userId: r.userId,
-        name: p?.name ?? r.userId.slice(0, 8),
+        // A stub (no sign-up yet) has no profile: show the typed address.
+        name: p?.name ?? r.name,
         avatarUrl: p?.avatar.image.uri ?? null,
       };
     },
@@ -993,6 +1013,7 @@ export function createChatHandlers(
           },
           userId,
         );
+        if (r.userId !== userId) await tellAddedByEmail(r.email, userId, id);
       }
       return { conversationId: id, invited: false };
     },
@@ -1023,6 +1044,7 @@ export function createChatHandlers(
             },
             userId,
           );
+          if (r.userId !== userId) await tellAddedByEmail(r.email, userId, id);
         } else {
           await sendInviteEmail(r.email, userId, id).catch((err: unknown) => {
             console.error("[invite] group invite failed", err);
@@ -1044,12 +1066,22 @@ export function createChatHandlers(
       ];
       const invited: string[] = [];
       const fromEmail: string[] = [];
+      // Typed addresses of the people found by email, told once they are in.
+      const addedByEmail = new Map<string, string>();
       for (const raw of input.emails ?? []) {
         const r = await resolveRecipient(raw, getEnv());
         if (!r) continue;
-        if (r.status === "found") fromEmail.push(r.userId);
-        else invited.push(r.email);
+        if (r.status === "found") {
+          fromEmail.push(r.userId);
+          if (r.userId !== userId) addedByEmail.set(r.userId, r.email);
+        } else invited.push(r.email);
       }
+      const tellAdded = async (conversationId: string, ids: string[]) => {
+        for (const id of ids) {
+          const email = addedByEmail.get(id);
+          if (email) await tellAddedByEmail(email, userId, conversationId);
+        }
+      };
       const members = [...new Set([...picked, ...fromEmail])];
       if (members.length === 0 && invited.length === 0)
         throw new Error("No recipients");
@@ -1074,6 +1106,7 @@ export function createChatHandlers(
             },
             userId,
           );
+          await tellAdded(id, [other]);
         }
         return { conversationId: id, invited: [] };
       }
@@ -1114,6 +1147,7 @@ export function createChatHandlers(
           console.error("[invite] group invite failed", err);
         });
       }
+      await tellAdded(id, members);
       return { conversationId: id, invited };
     },
 

@@ -1,7 +1,9 @@
 import { normalizeEmail, isValidEmail } from "../shared/email";
 
-// Resolve an email address to an ugly.bot userId, or mark it for an invite when
-// no account exists.
+// Resolve an email address to an ugly.bot userId. ugly.bot answers every
+// address with an id (a stub account when nobody holds it yet, which the person
+// keeps when they sign up and verify the address) and never says which, with
+// name null; the invite path remains for lookup failures.
 //
 // The live route is `GET /v1/users/by-email?email=` (ugly-bot
 // `server/proxy/users.ts`), which answers `{ user: { userId, name, avatarUrl } }`
@@ -10,7 +12,7 @@ import { normalizeEmail, isValidEmail } from "../shared/email";
 // `res.json()` threw, the caller swallowed it, and every attempt to start a chat
 // with a human died as "No recipients". Isolated behind an injected `fetchFn`.
 export type ResolveResult =
-  | { status: "found"; userId: string; name: string }
+  | { status: "found"; userId: string; name: string; email: string }
   | { status: "invite"; email: string };
 
 export interface ResolveEnv {
@@ -47,6 +49,7 @@ export async function resolveEmailToUser(
         status: "found",
         userId: data.user.userId,
         name: data.user.name ?? email,
+        email,
       };
     }
   }

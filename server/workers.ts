@@ -22,6 +22,11 @@ import { d1Migrations } from "./migrations-d1";
 import { registerAppApi } from "./appApi";
 import { withUserPublic } from "./userPublic";
 
+// Owner alerts and the daily digest go to this address (ugly-app's
+// getAdminEmail reads ADMIN_EMAIL). ugly.bot no longer gives apps a user's
+// email, so the admin address is hard-coded here instead of looked up.
+process.env.ADMIN_EMAIL ??= "justin.mann@gmail.com";
+
 const getFullDb = () => {
   const ctx = getAppContext();
   if (!ctx.typedDb) throw new Error("[workers] typedDb not initialized");

@@ -31,9 +31,31 @@ describe("resolveEmailToUser", () => {
       }),
     ) as unknown as typeof fetch;
     const r = await resolveEmailToUser("Dana@Studio.dev", env, fetchFn);
-    expect(r).toEqual({ status: "found", userId: "u_dana", name: "Dana" });
+    expect(r).toEqual({
+      status: "found",
+      userId: "u_dana",
+      name: "Dana",
+      email: "dana@studio.dev",
+    });
     // called with normalized email
     expect(urlOf(fetchFn)).toContain("dana%40studio.dev");
+  });
+  it("a stub account (name null) is found, labelled by the typed address", async () => {
+    const fetchFn = vi.fn(async () =>
+      resp({
+        ok: true,
+        json: async () => ({
+          user: { userId: "u_stub", name: null, avatarUrl: null },
+        }),
+      }),
+    ) as unknown as typeof fetch;
+    const r = await resolveEmailToUser("New@Person.dev", env, fetchFn);
+    expect(r).toEqual({
+      status: "found",
+      userId: "u_stub",
+      name: "new@person.dev",
+      email: "new@person.dev",
+    });
   });
   // The live route is `GET /v1/users/by-email?email=` (ugly-bot server/proxy/users.ts).
   // `/v1/users/email` is the INVERSE op (POST userId→email) and, as a GET, is served
