@@ -114,3 +114,54 @@ describe("handlers refuse non-members", () => {
     expect(mayCreateConversationId("bc-bot1-A", "B")).toBe(false);
   });
 });
+
+describe("bots never reach a client with their webhook secret", () => {
+  const bot = {
+    _id: "bot-1",
+    ownerId: "A",
+    name: "Helper",
+    appId: "app1",
+    webhookUrl: "https://app.example/hook",
+    webhookSecret: "s3cret",
+  };
+  function botDb(): DbSurface {
+    return {
+      getDoc: async (c: unknown, id: string) =>
+        c === collections.bot && id === bot._id ? { ...bot } : null,
+      getDocs: async (c: unknown, f: Record<string, unknown>) =>
+        c === collections.bot && f.ownerId === bot.ownerId ? [{ ...bot }] : [],
+      setDoc: async () => true,
+    } as unknown as DbSurface;
+  }
+  const guard = createChatReadGuard(botDb);
+  const h = createChatHandlers(botDb) as unknown as Record<
+    string,
+    (u: string, i: unknown) => Promise<unknown>
+  >;
+
+  it("the generic routes refuse every bot read, even the owner's", async () => {
+    for (const userId of [null, "A", "B"]) {
+      expect(await guard({ userId, collection: "bot", operation: "docs", filter: {} })).toBe(false);
+      expect(await guard({ userId, collection: "bot", operation: "docs", filter: { ownerId: "A" } })).toBe(false);
+      expect(await guard({ userId, collection: "bot", operation: "doc", id: "bot-1" })).toBe(false);
+      expect(await guard({ userId, collection: "bot", operation: "query", query: [] })).toBe(false);
+    }
+  });
+
+  it("the bot is not public", () => {
+    expect(collections.bot.meta.public).toBe(false);
+  });
+
+  it("botGet and botListMine strip the secret and URL but keep the rest", async () => {
+    const got = (await h.botGet!("B", { botId: "bot-1" })) as Record<string, unknown>;
+    expect(got).toMatchObject({ _id: "bot-1", name: "Helper", ownerId: "A" });
+    expect(got).not.toHaveProperty("webhookSecret");
+    expect(got).not.toHaveProperty("webhookUrl");
+    expect(await h.botGet!("B", { botId: "missing" })).toBeNull();
+    const mine = (await h.botListMine!("A", {})) as { bots: Record<string, unknown>[] };
+    expect(mine.bots).toHaveLength(1);
+    expect(mine.bots[0]).toMatchObject({ _id: "bot-1", name: "Helper" });
+    expect(mine.bots[0]).not.toHaveProperty("webhookSecret");
+    expect(mine.bots[0]).not.toHaveProperty("webhookUrl");
+  });
+});

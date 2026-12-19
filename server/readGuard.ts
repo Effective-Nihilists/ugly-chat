@@ -18,7 +18,10 @@
  * - userConversation: the caller's own rows only.
  * - userPublic: the caller's own row only (it resolves any account's name
  *   through chat's platform token).
- * - bot: the public catalog, as before.
+ * - bot: never. Rows carry `webhookSecret`, the key that signs the events
+ *   ugly.chat posts to a bot's app, so clients read bots only through the
+ *   botGet / botListMine / botListFeatured endpoints, which strip it
+ *   (`clientBot`).
  * - Everything else (chatFileFragment, collabDoc, emailQuota, todo and the
  *   framework's built-ins such as authIdentity and authEmailCode): never
  *   through these routes; server code reads them directly.
@@ -39,6 +42,7 @@ export interface ReadInput {
 export const OPEN_ROOM_IDS: ReadonlySet<string> = new Set(["demo-room"]);
 
 const SERVER_ONLY = new Set([
+  "bot",
   "chatFileFragment",
   "collabDoc",
   "emailQuota",
@@ -80,8 +84,6 @@ export function createChatReadGuard(
       "conversationUser",
       "userConversation",
     ];
-    // Bots are a public catalog (their own `public: true` meta).
-    if (collection === "bot") return true;
     // Everything else, including the framework's built-in collections
     // (authIdentity, authEmailCode, authMagicLink, emailSuppression, debug
     // logs), is server-only: the client never reads it through these routes.
@@ -167,4 +169,13 @@ export function mayCreateConversationId(id: string, userId: string): boolean {
   if (id.startsWith("dm-")) return false;
   if (id.startsWith("bc-")) return id.endsWith(`-${userId}`);
   return true;
+}
+
+/** A bot row as a client may receive it: without `webhookSecret` (the key
+ *  that signs the events sent to the bot's app) or `webhookUrl`. */
+export function clientBot<T extends Record<string, unknown>>(
+  bot: T,
+): Omit<T, "webhookSecret" | "webhookUrl"> {
+  const { webhookSecret: _secret, webhookUrl: _url, ...rest } = bot;
+  return rest;
 }

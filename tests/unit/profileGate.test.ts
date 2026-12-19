@@ -104,9 +104,10 @@ describe("profile names in chat", () => {
     expect(await read("me", "stranger")).toBe(false);
     expect(await read(null, "stranger")).toBe(false);
     expect(await read("me", "me", "docs")).toBe(false);
+    // Bot rows hold webhook secrets: served only through the bot* endpoints.
     expect(
       await guard({ userId: "me", collection: "bot", operation: "docs" }),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("email lookups never hand the client an account id or name", async () => {

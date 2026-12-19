@@ -68,6 +68,7 @@ import {
 import { peopleSharingAConversation } from "./profileGate";
 import {
   OPEN_ROOM_IDS,
+  clientBot,
   mayCreateConversationId,
   memberRole,
   requireMember,
@@ -1315,15 +1316,17 @@ export function createChatHandlers(
       return { ok: true };
     },
 
-    botGet: async (_userId, input) =>
-      getDb().getDoc(collections.bot, input.botId),
+    botGet: async (_userId, input) => {
+      const bot = await getDb().getDoc(collections.bot, input.botId);
+      return bot ? clientBot(bot) : null;
+    },
 
     botListMine: async (
       userId,
     ): Promise<{ bots: Record<string, unknown>[] }> => {
       const bots = await getDb().getDocs(collections.bot, { ownerId: userId });
       bots.sort((a, b) => toMillis(b.updated) - toMillis(a.updated));
-      return { bots };
+      return { bots: bots.map(clientBot) };
     },
 
     // Curated built-in bots surfaced to every user (fresh accounts own no custom
@@ -1338,7 +1341,7 @@ export function createChatHandlers(
             .catch(() => null),
         ),
       );
-      return { bots: docs.filter((d) => d != null) };
+      return { bots: docs.filter((d) => d != null).map(clientBot) };
     },
 
     botDelete: async (userId, input): Promise<{ ok: boolean }> => {

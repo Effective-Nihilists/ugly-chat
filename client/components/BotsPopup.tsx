@@ -1,5 +1,5 @@
 import { ResilientImage } from "../lib/imageFallback";
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Plus,
   Pencil,
@@ -74,26 +74,25 @@ export function BotsPopup({
   // Two-step delete: first click arms (shows "Confirm?"), second click deletes.
   const [confirmId, setConfirmId] = useState<string | null>(null);
 
+  // Bot rows hold the webhook signing secret, so the generic read routes do
+  // not serve them (server/readGuard.ts). The list comes from botListMine,
+  // which strips it, and is refetched after this popup changes it. Edits
+  // happen on the bot page, which closes this popup; reopening refetches.
+  const refetch = useCallback((): void => {
+    void socket
+      .request("botListMine", {})
+      .then((res) => {
+        setBots((res as { bots?: BotDoc[] }).bots ?? []);
+        setLoading(false);
+      })
+      .catch(() => {
+        setLoading(false);
+      });
+  }, [socket]);
+
   useEffect(() => {
-    const refetch = (): void => {
-      void socket
-        .request("botListMine", {})
-        .then((res) => {
-          setBots((res as { bots?: BotDoc[] }).bots ?? []);
-          setLoading(false);
-        })
-        .catch(() => {
-          setLoading(false);
-        });
-    };
     refetch();
-    const unsub = socket.trackDocs("bot", { keys: { ownerId: userId } }, () => {
-      refetch();
-    });
-    return () => {
-      unsub();
-    };
-  }, [socket, userId]);
+  }, [refetch, userId]);
 
   // Curated built-in bots (Ugly Bot). A fresh account owns no custom bots, so
   // without this the flagship bot has no UI entry point at all.
@@ -109,9 +108,12 @@ export function BotsPopup({
   }, [socket]);
 
   const remove = (botId: string): void => {
-    void socket.request("botDelete", { botId }).catch((err: unknown) => {
-      console.error("[Bots] delete failed", err);
-    });
+    void socket
+      .request("botDelete", { botId })
+      .then(refetch)
+      .catch((err: unknown) => {
+        console.error("[Bots] delete failed", err);
+      });
   };
 
   return (

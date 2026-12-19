@@ -440,12 +440,15 @@ export const collections = defineCollections({
       db: d1,
     },
   },
+  // Not public and never served through the generic read routes: rows hold
+  // `webhookSecret`. Clients read bots through the bot* endpoints, which strip
+  // it (server/readGuard.ts clientBot).
   bot: {
     schema: BotSchema,
     meta: {
       cache: true,
       trackable: true,
-      public: true,
+      public: false,
       cascadeFrom: null,
       trackKeys: ["ownerId"],
       db: d1,
