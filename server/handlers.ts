@@ -351,55 +351,69 @@ export function createChatHandlers(
         { ...input, message: { ...input.message } },
         userId,
       );
+      // Every side effect below goes through backgroundWait: a bare `void`
+      // promise is cancelled once a Workers fetch returns its response, and
+      // sends over MCP (Ugly Studio's voice agent) and POST /api run in a
+      // plain fetch, not the SessionDO. waitUntil keeps them alive.
       // Denormalize the sidebar: refresh every member's last-message preview,
       // +1 unread for recipients (sender marked read), bump recency, un-hide.
       const previewText = input.message.text ?? input.message.markdown ?? "";
-      void bumpListForMessage(
-        getDb(),
-        input.conversationId,
-        previewText,
-        userId,
-      ).catch((err: unknown) => {
-        console.error("[conv] list denorm failed", err);
-      });
+      backgroundWait(
+        bumpListForMessage(
+          getDb(),
+          input.conversationId,
+          previewText,
+          userId,
+        ).catch((err: unknown) => {
+          console.error("[conv] list denorm failed", err);
+        }),
+      );
       // Push the other member(s) so they're notified when ugly.chat isn't focused.
-      void notifyNewMessage(
-        getDb(),
-        input.conversationId,
-        userId,
-        previewText,
-      ).catch((err: unknown) => {
-        console.error("[conv] message push failed", err);
-      });
+      backgroundWait(
+        notifyNewMessage(
+          getDb(),
+          input.conversationId,
+          userId,
+          previewText,
+        ).catch((err: unknown) => {
+          console.error("[conv] message push failed", err);
+        }),
+      );
       // Built-in/custom bots WITHOUT a webhook reply via textGen here. App bots
       // (with a webhookUrl) are driven by their owning app instead — see
       // fireMessageWebhooks, which notifies the conversation + bot webhooks.
-      void triggerBotReplies(
-        getDb(),
-        {
-          conversation: collections.conversation,
-          message: collections.message,
-        },
-        input.conversationId,
-        userId,
-      ).catch((err: unknown) => {
-        console.error("[bots] reply failed", err);
-      });
-      void fireMessageWebhooks(
-        getDb(),
-        "message.created",
-        input.conversationId,
-        msg as Record<string, unknown>,
-      ).catch((err: unknown) => {
-        console.error("[webhook] fire failed", err);
-      });
+      backgroundWait(
+        triggerBotReplies(
+          getDb(),
+          {
+            conversation: collections.conversation,
+            message: collections.message,
+          },
+          input.conversationId,
+          userId,
+        ).catch((err: unknown) => {
+          console.error("[bots] reply failed", err);
+        }),
+      );
+      backgroundWait(
+        fireMessageWebhooks(
+          getDb(),
+          "message.created",
+          input.conversationId,
+          msg as Record<string, unknown>,
+        ).catch((err: unknown) => {
+          console.error("[webhook] fire failed", err);
+        }),
+      );
       // Unfurl any links into a `linkPreviews` card (best-effort, async).
-      void unfurlMessageLinks(
-        getDb(),
-        msg as Parameters<typeof unfurlMessageLinks>[1],
-      ).catch((err: unknown) => {
-        console.error("[unfurl] failed", err);
-      });
+      backgroundWait(
+        unfurlMessageLinks(
+          getDb(),
+          msg as Parameters<typeof unfurlMessageLinks>[1],
+        ).catch((err: unknown) => {
+          console.error("[unfurl] failed", err);
+        }),
+      );
       return msg;
     },
 
