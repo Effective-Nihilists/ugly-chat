@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { mountMcp, type McpToolDef } from "ugly-app/server/adapter/workers";
+import {
+  McpToolError,
+  mountMcp,
+  type McpToolDef,
+} from "ugly-app/server/adapter/workers";
 import { collections } from "../../shared/collections";
 import type { DbSurface } from "../../server/handlers";
 
@@ -240,7 +244,7 @@ describe("Chat MCP tools", () => {
     s.addMessage("c1", 1, "bob", "private");
     await expect(
       s.call("read_conversation", { conversationId: "c1" }),
-    ).rejects.toThrow(/member/);
+    ).rejects.toThrow(/not a member/i);
   });
 
   it("search_messages finds text only in the user's conversations", async () => {
@@ -292,7 +296,7 @@ describe("Chat MCP tools", () => {
         conversationId: "c1",
         text: "let me in",
       }),
-    ).rejects.toThrow(/member/);
+    ).rejects.toThrow(/not a member/i);
     // Over MCP the refusal is an isError tool result, not a success.
     const rpc = mounted(s.tools);
     const result = await rpc("tools/call", {
@@ -330,26 +334,29 @@ describe("Chat MCP tools", () => {
   it("send_message refuses a recipient that is not this chat, and sends nothing", async () => {
     const s = setup();
     s.addConversation("c1", ["alice", "bob"]);
-    const out = (await s.call("send_message", {
-      to: "Alex Smith",
-      conversationId: "c1",
-      text: "running late",
-    })) as { sent: boolean; error: string };
-    expect(out.sent).toBe(false);
-    expect(out.error).toMatch(/Not sent/);
-    expect(out.error).toContain('"Name of bob"');
+    const err = await s
+      .call("send_message", {
+        to: "Alex Smith",
+        conversationId: "c1",
+        text: "running late",
+      })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(McpToolError);
+    expect((err as Error).message).toMatch(/Not sent/);
+    expect((err as Error).message).toContain('"Name of bob"');
     expect(engineCreate).not.toHaveBeenCalled();
   });
 
   it("send_message will not name a group by one of its members", async () => {
     const s = setup();
     s.addConversation("g1", ["alice", "bob", "carol"]);
-    const out = (await s.call("send_message", {
-      to: "Name of bob",
-      conversationId: "g1",
-      text: "hi",
-    })) as { sent: boolean };
-    expect(out.sent).toBe(false);
+    await expect(
+      s.call("send_message", {
+        to: "Name of bob",
+        conversationId: "g1",
+        text: "hi",
+      }),
+    ).rejects.toBeInstanceOf(McpToolError);
     expect(engineCreate).not.toHaveBeenCalled();
   });
 
@@ -358,7 +365,7 @@ describe("Chat MCP tools", () => {
     s.addConversation("c1", ["bob", "carol"]);
     await expect(
       s.call("send_message", { to: "x", conversationId: "c1", text: "hi" }),
-    ).rejects.toThrow(/member/);
+    ).rejects.toThrow(/not a member/i);
   });
 
   it("never returns a webhook secret or other server-only field", async () => {

@@ -1,5 +1,6 @@
 import {
   defineMcpTool,
+  McpToolError,
   type McpToolDef,
 } from "ugly-app/server/adapter/workers";
 import type { RequestHandlers } from "ugly-app";
@@ -21,11 +22,25 @@ import { requireMember } from "./readGuard";
 // see server/bots.ts).
 //
 // Results and errors (the fleet's MCP convention): "nothing found" is an empty
-// list; a refusal the agent should explain comes back as an `error` sentence
-// it can say. Once ugly-app's `McpToolError` is released, those refusals
-// become `throw new McpToolError(text)`, which reaches the agent as the
-// tool's error text. Any other throw (e.g. "not a member") reaches the agent
-// only as "Tool failed".
+// list; a refusal the agent should explain is a `throw new McpToolError(text)`
+// with a short, user-safe sentence, which reaches the agent as the tool's error
+// text and is recorded as a failure. Any other throw reaches the agent only as
+// "Tool failed", so expected refusals must never be plain Errors.
+
+const NOT_A_MEMBER = "You are not a member of this conversation.";
+
+/** requireMember, with the refusal made safe to show the agent. */
+async function requireMemberOrRefuse(
+  db: Pick<DbSurface, "getDoc">,
+  conversationId: string,
+  userId: string,
+): Promise<void> {
+  try {
+    await requireMember(db, conversationId, userId);
+  } catch {
+    throw new McpToolError(NOT_A_MEMBER);
+  }
+}
 
 type ChatHandlers = RequestHandlers<typeof requests>;
 
@@ -176,7 +191,7 @@ export function chatMcpTools(deps: ChatMcpDeps): McpToolDef[] {
       safety: "safe",
       handler: async ({ conversationId, limit }, { userId }) => {
         const db = getDb();
-        await requireMember(db, conversationId, userId);
+        await requireMemberOrRefuse(db, conversationId, userId);
         const latest = await db.getDocs(
           collections.message,
           { conversationId },
@@ -234,22 +249,28 @@ export function chatMcpTools(deps: ChatMcpDeps): McpToolDef[] {
         );
         if (!recipientMatches(to, recipients)) {
           // Name the real recipients to members only (requireMember throws).
-          await requireMember(db, conversationId, userId);
+          await requireMemberOrRefuse(db, conversationId, userId);
           const real = [...recipients.titles];
           if (recipients.others.length === 1) real.push(recipients.others[0]!);
-          return {
-            sent: false,
-            conversationId,
-            error: `Not sent: this chat is not "${to}". It reaches ${
+          throw new McpToolError(
+            `Not sent: this chat is not "${to}". It reaches ${
               real.length ? real.map((n) => `"${n}"`).join(" or ") : "a group"
             }. Check it is the chat the user meant; if it is, send again with \`to\` set to that name, and the user will be asked again.`,
-          };
+          );
         }
         // Refuses a conversation the user is not in (requireMember).
-        const msg = (await h.conversationMessageCreate(userId, {
-          conversationId,
-          message: { text, markdown: text },
-        })) as { _id?: unknown } | null;
+        let msg: { _id?: unknown } | null;
+        try {
+          msg = (await h.conversationMessageCreate(userId, {
+            conversationId,
+            message: { text, markdown: text },
+          })) as { _id?: unknown } | null;
+        } catch (err) {
+          if (err instanceof Error && /member/i.test(err.message)) {
+            throw new McpToolError(NOT_A_MEMBER);
+          }
+          throw err;
+        }
         return {
           sent: true,
           conversationId,
