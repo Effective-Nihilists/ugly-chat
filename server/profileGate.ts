@@ -44,28 +44,3 @@ export async function peopleSharingAConversation(
   }
   return allowed;
 }
-
-interface StoreReadInput {
-  userId: string | null;
-  collection: string;
-  operation: "doc" | "docs" | "query";
-  id?: string;
-}
-
-/**
- * Read guard for the framework's generic store routes (`storeGetDoc` and
- * friends). `userPublic` is a public, getter-backed collection that resolves
- * through ugly.bot with chat's platform token, so without this any client
- * (even signed out) could read any account's name by id. The chat client
- * never reads it directly (profilesGet does, with the check above), so only
- * a signed-in user's own row stays readable. Other collections keep the
- * framework's default.
- */
-export function chatStoreReadGuard(input: StoreReadInput): boolean {
-  if (input.collection !== "userPublic") return true;
-  return (
-    input.operation === "doc" &&
-    input.userId !== null &&
-    input.id === input.userId
-  );
-}

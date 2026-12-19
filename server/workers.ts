@@ -18,7 +18,7 @@ import { collections } from "../shared/collections";
 import { cronTasks } from "../shared/cron";
 import { createChatHandlers, cronHandlers, type DbSurface } from "./handlers";
 import { wireEngineDeps } from "./configure";
-import { chatStoreReadGuard } from "./profileGate";
+import { createChatReadGuard } from "./readGuard";
 import { d1Migrations } from "./migrations-d1";
 import { registerAppApi } from "./appApi";
 import { withUserPublic } from "./userPublic";
@@ -43,9 +43,10 @@ const app = createWorkersApp(
   withUserPublic(collections),
   (cfg) => {
     cfg.setWorkers(cronTasks, cronHandlers);
-    // Generic store reads of `userPublic` would name any account through
-    // chat's platform token; only a user's own row stays readable.
-    cfg.setReadAccessGuard(chatStoreReadGuard);
+    // The framework's generic reads (storeGet*, trackDoc/trackDocs) only check
+    // sign-in; this limits conversations, messages and membership to members
+    // and userPublic to the caller's own row. See server/readGuard.ts.
+    cfg.setReadAccessGuard(createChatReadGuard(getDb));
     // Versioned D1 data migrations, applied by `/_init` after each deploy.
     // `server/migrations/*.ts` + `ugly-app migrate` is the POSTGRES path and has
     // not run since this app moved to D1; these are the D1 equivalent.

@@ -67,6 +67,23 @@ import {
 } from "./resolveEmail";
 import { peopleSharingAConversation } from "./profileGate";
 import {
+  OPEN_ROOM_IDS,
+  mayCreateConversationId,
+  memberRole,
+  requireMember,
+} from "./readGuard";
+
+/** Only owners and members (not viewers) may add people to a conversation. */
+async function requireAdder(
+  db: Pick<DbSurface, "getDoc">,
+  conversationId: string,
+  userId: string,
+): Promise<void> {
+  const role = await requireMember(db, conversationId, userId);
+  if (role !== "owner" && role !== "member")
+    throw new Error("errorAccessDenied");
+}
+import {
   directConversationId,
   directConversationPeer,
 } from "../shared/conversationId";
@@ -212,6 +229,13 @@ export function createChatHandlers(
     // ── Chat (conversation engine) ─────────────────────────────────────────
     conversationCreate: async (userId, input) => {
       const id = input.id ?? nanoid();
+      // The engine's create overwrites any existing conversation and makes
+      // every listed owner an owner, so a caller could take over someone
+      // else's chat by naming its id. Only new ids, owned by the caller.
+      if (!mayCreateConversationId(id, userId))
+        throw new Error("errorAccessDenied");
+      if (input.id && (await getDb().getDoc(collections.conversation, id)))
+        throw new Error("Conversation already exists");
       const conv = await engineConversationCreate(
         {
           ...input,
@@ -219,7 +243,7 @@ export function createChatHandlers(
           type: input.type ?? "group",
           title: input.title ?? "",
           mode: input.mode ?? "public",
-          ownerIds: input.ownerIds ?? [userId],
+          ownerIds: [userId],
           disableJoinMessages: input.disableJoinMessages ?? true,
           // Hidden conversations are disallowed — they never show in the list
           // (conversationListMine filters them), stranding the user. Override
@@ -262,7 +286,21 @@ export function createChatHandlers(
     },
 
     conversationLoad: async (userId, input) => {
-      const loaded: unknown = await engineConversationLoad(input, userId);
+      // An existing conversation opens only for its members (the engine hands
+      // anyone a viewer role, and `joinChat` would add them). An id that is
+      // not a conversation is a user id: the engine opens or makes that DM.
+      const target = input.conversationOrUserId;
+      const open = OPEN_ROOM_IDS.has(target);
+      if (
+        !open &&
+        (await getDb().getDoc(collections.conversation, target)) &&
+        !(await memberRole(getDb(), target, userId))
+      )
+        throw new Error("errorAccessDenied");
+      const loaded: unknown = await engineConversationLoad(
+        open ? input : { ...input, joinChat: false },
+        userId,
+      );
       // Opening a conversation marks it read (zero unread + stamp viewed) and
       // un-hides it — app-created chats (e.g. Ugly Love) start `hidden`, so
       // engagement is what surfaces them ("if I can see it, it's in my list").
@@ -333,20 +371,25 @@ export function createChatHandlers(
       return msg;
     },
 
-    conversationSetTyping: async (userId, input) =>
-      engineConversationSetTyping(
+    conversationSetTyping: async (userId, input) => {
+      await requireMember(getDb(), input.conversationId, userId);
+      return engineConversationSetTyping(
         {
           conversationId: input.conversationId,
           start: input.start ?? undefined,
         },
         userId,
-      ),
+      );
+    },
 
-    conversationMessageReact: async (userId, input): Promise<unknown> =>
-      engineConversationMessageReact(input, userId),
+    conversationMessageReact: async (userId, input): Promise<unknown> => {
+      await requireMember(getDb(), input.conversationId, userId);
+      return engineConversationMessageReact(input, userId);
+    },
 
-    conversationMessageDelete: async (userId, input) =>
-      engineConversationMessageDelete(
+    conversationMessageDelete: async (userId, input) => {
+      await requireMember(getDb(), input.conversationId, userId);
+      return engineConversationMessageDelete(
         {
           ...input,
           messageId: input.messageId.includes(":")
@@ -354,7 +397,8 @@ export function createChatHandlers(
             : `${input.conversationId}:${input.messageId}`,
         },
         userId,
-      ),
+      );
+    },
 
     conversationMessageEdit: async (userId, input) => {
       // The engine's edit ignores userId, so enforce "own messages only" here.
@@ -434,6 +478,7 @@ export function createChatHandlers(
 
     // ── Video call lifecycle ───────────────────────────────────────────────
     conversationVideoJoin: async (userId, input): Promise<CallState> => {
+      await requireMember(getDb(), input.conversationId, userId);
       const call = await videoJoin(
         getDb(),
         { conversation: collections.conversation },
@@ -446,27 +491,34 @@ export function createChatHandlers(
       );
       return call;
     },
-    conversationVideoLeave: async (userId, input): Promise<CallState> =>
-      videoLeave(
+    conversationVideoLeave: async (userId, input): Promise<CallState> => {
+      await requireMember(getDb(), input.conversationId, userId);
+      return videoLeave(
         getDb(),
         { conversation: collections.conversation },
         input.conversationId,
         userId,
-      ),
-    conversationVideoEnd: async (_userId, input): Promise<CallState> =>
-      videoEnd(
+      );
+    },
+    conversationVideoEnd: async (userId, input): Promise<CallState> => {
+      await requireMember(getDb(), input.conversationId, userId);
+      return videoEnd(
         getDb(),
         { conversation: collections.conversation },
         input.conversationId,
-      ),
-    conversationVideoBotJoin: async (_userId, input): Promise<CallState> =>
-      videoBotJoin(
+      );
+    },
+    conversationVideoBotJoin: async (userId, input): Promise<CallState> => {
+      await requireMember(getDb(), input.conversationId, userId);
+      return videoBotJoin(
         getDb(),
         { conversation: collections.conversation },
         input.conversationId,
         input.botId,
-      ),
+      );
+    },
     conversationVideoMedia: async (userId, input): Promise<{ ok: boolean }> => {
+      await requireMember(getDb(), input.conversationId, userId);
       await videoMedia(
         getDb(),
         { conversation: collections.conversation },
@@ -479,24 +531,29 @@ export function createChatHandlers(
     },
     // Passing userId lets this double as the in-call heartbeat (only joined
     // clients poll it), which is what ages out abandoned/crashed participants.
-    conversationVideoState: async (userId, input): Promise<CallState> =>
-      videoState(
+    conversationVideoState: async (userId, input): Promise<CallState> => {
+      await requireMember(getDb(), input.conversationId, userId);
+      return videoState(
         getDb(),
         { conversation: collections.conversation },
         input.conversationId,
         userId,
-      ),
-    conversationVideoPublish: async (userId, input): Promise<CallState> =>
-      videoPublish(
+      );
+    },
+    conversationVideoPublish: async (userId, input): Promise<CallState> => {
+      await requireMember(getDb(), input.conversationId, userId);
+      return videoPublish(
         getDb(),
         { conversation: collections.conversation },
         input.conversationId,
         userId,
         input.sessionId,
         input.tracks,
-      ),
+      );
+    },
 
     conversationCaption: async (userId, input): Promise<{ ok: boolean }> => {
+      await requireMember(getDb(), input.conversationId, userId);
       await videoCaption(
         getDb(),
         { conversation: collections.conversation },
@@ -688,8 +745,13 @@ export function createChatHandlers(
       return { conversations: rows };
     },
 
-    conversationJoin: async (userId, input): Promise<unknown> =>
-      engineConversationUserAdd(
+    // Only the shared open rooms can be joined by id. Every other group is
+    // joined by an existing member adding you ("private" in the engine still
+    // lets anyone add anyone).
+    conversationJoin: async (userId, input): Promise<unknown> => {
+      if (!OPEN_ROOM_IDS.has(input.conversationId))
+        throw new Error("errorAccessDenied");
+      return engineConversationUserAdd(
         {
           conversationId: input.conversationId,
           userId,
@@ -697,9 +759,11 @@ export function createChatHandlers(
           visibility: "visible",
         },
         userId,
-      ),
+      );
+    },
 
     conversationMarkRead: async (userId, input): Promise<{ ok: boolean }> => {
+      await requireMember(getDb(), input.conversationId, userId);
       await markRead(getDb(), input.conversationId, userId);
       return { ok: true };
     },
@@ -936,6 +1000,7 @@ export function createChatHandlers(
     },
 
     conversationMemberAdd: async (userId, input) => {
+      await requireAdder(getDb(), input.conversationId, userId);
       const res: unknown = await engineConversationUserAdd(
         {
           conversationId: input.conversationId,
@@ -1003,6 +1068,7 @@ export function createChatHandlers(
     },
 
     conversationMemberAddByEmail: async (userId, input) => {
+      await requireAdder(getDb(), input.conversationId, userId);
       await takeEmailQuota(getDb(), userId, 1);
       let r: ResolveResult;
       try {

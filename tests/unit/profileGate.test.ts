@@ -7,9 +7,10 @@ vi.mock("../../server/uglybot", () => ({
     userPublicBatch(op, input) as unknown,
 }));
 
-const { peopleSharingAConversation, chatStoreReadGuard } = await import(
+const { peopleSharingAConversation } = await import(
   "../../server/profileGate"
 );
+const { createChatReadGuard } = await import("../../server/readGuard");
 const { resolveProfiles } = await import("../../server/profiles");
 vi.mock("../../server/resolveEmail", async (orig) => ({
   ...(await orig<typeof import("../../server/resolveEmail")>()),
@@ -90,20 +91,21 @@ describe("profile names in chat", () => {
     expect(JSON.stringify(out)).not.toContain("Name of stranger");
   });
 
-  it("generic store reads of userPublic only answer the caller's own row", () => {
+  it("generic store reads of userPublic only answer the caller's own row", async () => {
+    const guard = createChatReadGuard(() => db);
     const read = (userId: string | null, id: string, operation = "doc") =>
-      chatStoreReadGuard({
+      guard({
         userId,
         collection: "userPublic",
         operation: operation as "doc",
         id,
       });
-    expect(read("me", "me")).toBe(true);
-    expect(read("me", "stranger")).toBe(false);
-    expect(read(null, "stranger")).toBe(false);
-    expect(read("me", "me", "docs")).toBe(false);
+    expect(await read("me", "me")).toBe(true);
+    expect(await read("me", "stranger")).toBe(false);
+    expect(await read(null, "stranger")).toBe(false);
+    expect(await read("me", "me", "docs")).toBe(false);
     expect(
-      chatStoreReadGuard({ userId: "me", collection: "bot", operation: "docs" }),
+      await guard({ userId: "me", collection: "bot", operation: "docs" }),
     ).toBe(true);
   });
 
