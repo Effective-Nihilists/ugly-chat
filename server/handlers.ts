@@ -66,10 +66,7 @@ import {
   type ResolveResult,
 } from "./resolveEmail";
 import { peopleSharingAConversation } from "./profileGate";
-import {
-  clientConversation,
-  moveLegacyWebhook,
-} from "./conversationWebhook";
+import { clientConversation, moveLegacyWebhook } from "./conversationWebhook";
 import {
   OPEN_ROOM_IDS,
   clientBot,

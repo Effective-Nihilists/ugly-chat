@@ -65,7 +65,8 @@ export async function getConversationWebhook(
   if (typeof conv.webhookUrl === "string" && conv.webhookUrl) {
     return {
       url: conv.webhookUrl,
-      secret: typeof conv.webhookSecret === "string" ? conv.webhookSecret : null,
+      secret:
+        typeof conv.webhookSecret === "string" ? conv.webhookSecret : null,
     };
   }
   return null;

@@ -97,7 +97,8 @@ export function createChatReadGuard(
     if (operation === "query") return false;
 
     if (collection === "userConversation") {
-      if (operation === "doc") return input.id?.startsWith(`${userId}:`) ?? false;
+      if (operation === "doc")
+        return input.id?.startsWith(`${userId}:`) ?? false;
       const f = input.filter ?? {};
       return f.userPrivateId === userId || f.userId === userId;
     }
@@ -115,9 +116,7 @@ export function createChatReadGuard(
     }
 
     if (collection === "conversation") {
-      const cid = asString(
-        operation === "doc" ? input.id : input.filter?._id,
-      );
+      const cid = asString(operation === "doc" ? input.id : input.filter?._id);
       if (!cid) return false;
       // A row written before the webhook moved to conversationWebhook still
       // carries the signing secret: never serve it. conversationLoad moves

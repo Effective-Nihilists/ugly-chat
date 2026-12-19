@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-19T00:36:01.851Z",
+  "generatedAt": "2026-12-19T19:53:05.734Z",
   "source": "shared/collections.ts",
   "collections": {
     "authMagicLink": {
@@ -1001,6 +1001,31 @@
         }
       }
     },
+    "conversationWebhook": {
+      "name": "conversationWebhook",
+      "schema": {
+        "fields": {
+          "secret": {
+            "type": "string",
+            "required": true,
+            "nullable": true
+          },
+          "url": {
+            "type": "string",
+            "required": true
+          }
+        }
+      },
+      "meta": {
+        "cache": false,
+        "trackable": false,
+        "public": false,
+        "cascadeFrom": null,
+        "db": {
+          "kind": "d1"
+        }
+      }
+    },
     "bot": {
       "name": "bot",
       "schema": {
@@ -1219,7 +1244,7 @@
       "meta": {
         "cache": true,
         "trackable": true,
-        "public": true,
+        "public": false,
         "cascadeFrom": null,
         "trackKeys": [
           "ownerId"

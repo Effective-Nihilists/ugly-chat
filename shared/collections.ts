@@ -233,7 +233,9 @@ export const ConversationWebhookSchema = z.object({
   url: z.string(),
   secret: z.string().nullable(),
 });
-export type ConversationWebhook = InferDocType<typeof ConversationWebhookSchema>;
+export type ConversationWebhook = InferDocType<
+  typeof ConversationWebhookSchema
+>;
 
 // After adding a collection, run: npm run db:schema-gen && npm run db:migrate
 
