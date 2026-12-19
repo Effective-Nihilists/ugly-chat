@@ -217,6 +217,15 @@ export type Bot = InferDocType<typeof BotSchema>;
 //   cascadeFrom  – name of a parent collection: when that parent is deleted, cascade here
 //   trackKeys    – fields used as NATS routing keys for scoped trackDocs subscriptions
 //
+/** Addresses a user added by email on one UTC day (server/emailQuota.ts).
+ *  `_id` = `${userId}:${day}`. */
+export const EmailQuotaSchema = z.object({
+  userId: z.string(),
+  day: z.string(),
+  count: z.number(),
+});
+export type EmailQuota = InferDocType<typeof EmailQuotaSchema>;
+
 // After adding a collection, run: npm run db:schema-gen && npm run db:migrate
 
 // Placeholder getter that marks `userPublic` as table-less (so schema-gen /
@@ -420,6 +429,16 @@ export const collections = defineCollections({
       search: { fields: ["text"] },
     },
     indexes: chatFileFragmentIndexes,
+  },
+  emailQuota: {
+    schema: EmailQuotaSchema,
+    meta: {
+      cache: false,
+      trackable: false,
+      public: false,
+      cascadeFrom: null,
+      db: d1,
+    },
   },
   bot: {
     schema: BotSchema,

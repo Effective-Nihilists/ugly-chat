@@ -10,14 +10,6 @@ interface Contact {
   avatar: AvatarT;
 }
 
-/** Result of resolving a typed address to a person (see the `emailLookup` op). */
-interface EmailLookup {
-  status: "checking" | "found" | "invite" | "invalid" | "unknown";
-  userId?: string;
-  name?: string;
-  avatarUrl?: string | null;
-}
-
 // Popups render in the router's portal, OUTSIDE <AppProvider>, so they can't
 // use useApp()/useRouter() — deps are passed in by the opener instead.
 interface PopupSocket {
@@ -108,42 +100,11 @@ export function NewChatPopup({
 
   const draftValid = isValidEmail(normalizeEmail(draft));
 
-  // Who is behind each typed address. There is no directory to search, so email
-  // is the only way to reach someone new — which is fine, but the tick used to
-  // mean "this parses as an email" and NOTHING more, so a colleague and a
-  // stranger looked identical and you learned which you'd typed only after
-  // committing. Resolve it up front and say the person's name.
-  const [lookups, setLookups] = useState<Record<string, EmailLookup>>({});
-  const lookupEmail = useCallback(
-    (e: string) => {
-      if (!e || lookups[e]) return;
-      setLookups((prev) => ({ ...prev, [e]: { status: "checking" } }));
-      void socket
-        .request("emailLookup", { email: e })
-        .then((res) => {
-          setLookups((prev) => ({ ...prev, [e]: res as EmailLookup }));
-        })
-        .catch(() => {
-          // Never block sending on a failed lookup — it's an aid, not a gate.
-          setLookups((prev) => ({ ...prev, [e]: { status: "unknown" } }));
-        });
-    },
-    [socket, lookups],
-  );
-
-  // Debounce the draft so we don't fire a lookup per keystroke.
-  useEffect(() => {
-    const e = normalizeEmail(draft);
-    if (!isValidEmail(e)) return undefined;
-    const t = setTimeout(() => {
-      lookupEmail(e);
-    }, 450);
-    return () => {
-      clearTimeout(t);
-    };
-  }, [draft, lookupEmail]);
-
-  const draftLookup = lookups[normalizeEmail(draft)];
+  // Typed addresses are NOT looked up as you type: every lookup asks ugly.bot
+  // (a daily budget per user and per app), a half-typed address would make a
+  // permanent account stub, and the answer must not show whose address it
+  // is. Addresses are resolved once, on submit; everyone typed gets an email
+  // saying they have a chat.
 
   const addChip = useCallback((raw: string) => {
     const e = normalizeEmail(raw);
@@ -244,12 +205,6 @@ export function NewChatPopup({
   const count = selected.length + allEmails().length;
   const isGroup = count >= 2;
   const canSubmit = count >= 1 && !busy;
-  // A single recipient who isn't on ugly.chat only gets an EMAIL — no chat opens
-  // until they join. The button used to say "Start chat" here, promising a
-  // thread that won't exist; say what actually happens.
-  const soleEmail =
-    count === 1 && selected.length === 0 ? allEmails()[0] : undefined;
-  const soleInvite = !!soleEmail && lookups[soleEmail]?.status === "invite";
   const contactById = new Map(contacts.map((c) => [c.userId, c]));
 
   return (
@@ -301,37 +256,18 @@ export function NewChatPopup({
               </span>
             ))}
             {emails.map((e) => {
-              // A resolved chip shows the PERSON; an unresolved one stays an
-              // address and is visibly marked as an invite, so the two are never
-              // the same shape on screen.
-              const l = lookups[e];
-              const found = l?.status === "found";
+              // A typed address stays an address: showing a name here would
+              // tell the sender whose address it is.
               return (
-                <span
-                  key={e}
-                  style={
-                    found
-                      ? {
-                          ...chip,
-                          background: "var(--app-primary)",
-                          color: "#fff",
-                          borderColor: "var(--app-primary)",
-                        }
-                      : chip
-                  }
-                  title={found ? `${l.name ?? e} · already on ugly.chat` : e}
-                >
-                  {found ? (l.name ?? e) : e}
-                  {l?.status === "invite" ? (
-                    <span style={inviteTag}>invite</span>
-                  ) : null}
+                <span key={e} style={chip} title={e}>
+                  {e}
                   <button
                     type="button"
                     aria-label={`Remove ${e}`}
                     onClick={() => {
                       removeChip(e);
                     }}
-                    style={found ? { ...chipX, color: "#fff" } : chipX}
+                    style={chipX}
                     data-id="button"
                   >
                     <X size={11} />
@@ -366,38 +302,7 @@ export function NewChatPopup({
               style={{ ...inputEl, flex: "1 0 120px", minWidth: 120 }}
               data-id="input"
             />
-            {/* The tick used to appear on valid SYNTAX alone — the same green
-                for a colleague and for a stranger. It now means "resolved". */}
-            {draftValid && draftLookup?.status === "found" ? (
-              <Check
-                size={16}
-                style={{
-                  color: "var(--app-success)",
-                  flexShrink: 0,
-                  alignSelf: "center",
-                }}
-              />
-            ) : null}
           </div>
-          {draftValid && draftLookup ? (
-            <div style={hint} data-id="email-lookup">
-              {draftLookup.status === "checking" ? (
-                "Checking…"
-              ) : draftLookup.status === "found" ? (
-                <>
-                  <b>{draftLookup.name}</b> is on ugly.chat — this opens a chat
-                  with them.
-                </>
-              ) : draftLookup.status === "invite" ? (
-                <>
-                  Not on ugly.chat — we&rsquo;ll <b>email them an invite</b>. No
-                  chat opens until they join.
-                </>
-              ) : (
-                "Couldn't check this address right now — you can still send."
-              )}
-            </div>
-          ) : null}
           <div style={hint}>
             Tap someone below, or type an email. One person starts a 1:1; two or
             more makes a group.
@@ -528,10 +433,6 @@ export function NewChatPopup({
             >
               {isGroup ? (
                 <>Create group · {count}</>
-              ) : soleInvite ? (
-                <>
-                  <Mail size={16} /> Send invite
-                </>
               ) : (
                 <>
                   <MessageSquarePlus size={16} /> Start chat
@@ -641,15 +542,6 @@ const chip: React.CSSProperties = {
   color: "var(--app-foreground)",
 };
 // Marks a chip that will send an invite rather than open a chat.
-const inviteTag: React.CSSProperties = {
-  fontFamily: "var(--app-font-mono)",
-  fontSize: 8.5,
-  letterSpacing: "0.1em",
-  textTransform: "uppercase",
-  padding: "2px 4px",
-  background: "var(--app-foreground-10)",
-  color: "var(--app-foreground-muted)",
-};
 
 const chipX: React.CSSProperties = {
   display: "inline-flex",

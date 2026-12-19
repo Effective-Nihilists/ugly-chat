@@ -94,6 +94,7 @@ async function resolveRecipient(
   }
 }
 import { sendInviteEmail } from "./invite";
+import { takeEmailQuota } from "./emailQuota";
 
 /**
  * Tell a person added by email that they have a chat. ugly.bot answers every
@@ -133,7 +134,7 @@ export interface DbSurface {
   setDoc<T>(
     collection: CollectionDef<T>,
     doc: T,
-    options?: { skipIfExists?: boolean },
+    options?: { skipIfExists?: boolean; ifVersion?: number },
   ): Promise<boolean>;
   setDocFields<T extends DBObject>(
     collection: CollectionDef<T>,
@@ -843,7 +844,8 @@ export function createChatHandlers(
     // Resolve an address to a person BEFORE the user commits to messaging them.
     // Same resolver the start/group flows already use, just answered up front so
     // "who am I about to talk to?" isn't answered only after the fact.
-    emailLookup: async (_userId, input) => {
+    emailLookup: async (userId, input) => {
+      await takeEmailQuota(getDb(), userId, 1);
       let r: ResolveResult | null;
       try {
         r = await resolveEmailToUser(input.email, getEnv());
@@ -855,13 +857,13 @@ export function createChatHandlers(
         );
       }
       if (r.status !== "found") return { status: "invite" as const };
-      const [p] = await resolveProfiles(getDb(), [r.userId]);
+      // Never the person's name or picture: that would tell the caller whose
+      // address they typed (and that it has an account).
       return {
         status: "found" as const,
         userId: r.userId,
-        // A stub (no sign-up yet) has no profile: show the typed address.
-        name: p?.name ?? r.name,
-        avatarUrl: p?.avatar.image.uri ?? null,
+        name: r.email,
+        avatarUrl: null,
       };
     },
 
@@ -985,10 +987,13 @@ export function createChatHandlers(
     },
 
     // ── Email-keyed flows ────────────────────────────────────────────────────
-    resolveEmail: async (_userId, input) =>
-      resolveEmailToUser(input.email, getEnv()),
+    resolveEmail: async (userId, input) => {
+      await takeEmailQuota(getDb(), userId, 1);
+      return resolveEmailToUser(input.email, getEnv());
+    },
 
     conversationCreateDirect: async (userId, input) => {
+      await takeEmailQuota(getDb(), userId, 1);
       const r = await resolveEmailToUser(input.email, getEnv());
       if (r.status === "invite") {
         await sendInviteEmail(r.email, userId).catch((err: unknown) => {
@@ -1019,6 +1024,8 @@ export function createChatHandlers(
     },
 
     groupCreate: async (userId, input) => {
+      // Every new group mails every address in it: spend the budget first.
+      await takeEmailQuota(getDb(), userId, new Set(input.emails).size);
       const id = `grp-${userId}-${Date.now().toString(36)}`;
       await engineConversationCreate(
         {
@@ -1064,6 +1071,7 @@ export function createChatHandlers(
       const picked = [
         ...new Set((input.userIds ?? []).filter((id) => id && id !== userId)),
       ];
+      await takeEmailQuota(getDb(), userId, new Set(input.emails ?? []).size);
       const invited: string[] = [];
       const fromEmail: string[] = [];
       // Typed addresses of the people found by email, told once they are in.

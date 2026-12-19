@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-09-25T23:28:48.199Z",
+  "generatedAt": "2026-12-19T00:36:01.851Z",
   "source": "shared/collections.ts",
   "collections": {
     "authMagicLink": {
@@ -970,6 +970,34 @@
           "fields": [
             "text"
           ]
+        }
+      }
+    },
+    "emailQuota": {
+      "name": "emailQuota",
+      "schema": {
+        "fields": {
+          "count": {
+            "type": "number",
+            "required": true
+          },
+          "day": {
+            "type": "string",
+            "required": true
+          },
+          "userId": {
+            "type": "string",
+            "required": true
+          }
+        }
+      },
+      "meta": {
+        "cache": false,
+        "trackable": false,
+        "public": false,
+        "cascadeFrom": null,
+        "db": {
+          "kind": "d1"
         }
       }
     },
