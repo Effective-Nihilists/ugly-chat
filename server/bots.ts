@@ -71,24 +71,29 @@ export function parseTextGenResponse(data: unknown): {
   return { text, usage };
 }
 
-// Direct (non-proxied-op) textGen via ugly.bot's unified AI endpoint.
+// Bot AI calls, always billed to the person whose message woke the bot.
 //
 //   • With the chatting user's session JWT (read off the AsyncLocalStorage the
-//     framework populates per request) we hit `/v1/ai/user-billed/text`, which
-//     resolves the payer from the JWT and bills THAT user — full model access
-//     (any provider keyed on ugly.bot), not the DeepSeek-only generic proxy op.
-//   • Without an end-user context (system-triggered replies) we fall back to the
-//     app token + owner-billed `/v1/ai/text`.
+//     framework populates per request) we hit `/v1/ai/user-billed/<kind>`,
+//     which resolves the payer from the JWT and bills THAT user.
+//   • Without one (a send over MCP from Ugly Studio, where the bearer is an app
+//     token that ugly.bot only accepts at /verify, or any other path with no
+//     session in scope) we call the `/request` op with the app token plus
+//     `chargeUserIds: [sender]`. ugly.bot's `assertMayBillUser` allows that
+//     for fleet tokens minted by a site admin, and gates on the SENDER's
+//     balance (402 when it is empty), the same way Ugly Search bills its MCP
+//     tools. There is deliberately no owner-billed fallback: a bot reply must
+//     never be paid for by the app.
 //
 // `getUserToken` comes from the Workers-safe adapter barrel (no Node deps), and
 // it's the SAME AsyncLocalStorage singleton `createWorkersApp` writes during
 // `/api/:name` dispatch — so a bot reply triggered inside a user's message
 // handler sees that user's token.
-async function uglyBotTextGen(
-  model: string,
-  messages: { role: string; content: string }[],
-  maxTokens: number,
-): Promise<{ text: string; usage: MsgTelemetry }> {
+async function uglyBotAi(
+  kind: "text" | "image",
+  body: Record<string, unknown>,
+  chargeUserId: string | null,
+): Promise<{ res: Response; data: Record<string, unknown> }> {
   const env =
     (globalThis as { process?: { env?: Record<string, string | undefined> } })
       .process?.env ?? {};
@@ -97,21 +102,58 @@ async function uglyBotTextGen(
       ? "http://localhost:3000"
       : (env.UGLY_BOT_URL ?? "https://ugly.bot");
   const userToken = getUserToken();
-  const endpoint = userToken
-    ? `${base}/v1/ai/user-billed/text`
-    : `${base}/v1/ai/text`;
-  const bearer = userToken ?? env.UGLY_BOT_TOKEN;
+  let endpoint: string;
+  let bearer: string | undefined;
+  let payload: unknown;
+  if (userToken) {
+    endpoint = `${base}/v1/ai/user-billed/${kind}`;
+    bearer = userToken;
+    payload = body;
+  } else {
+    if (!chargeUserId) {
+      throw new Error(`${kind}Gen: no user to bill (refusing app billing)`);
+    }
+    endpoint = `${base}/request`;
+    bearer = env.UGLY_BOT_TOKEN;
+    payload = {
+      op: kind === "text" ? "textGen" : "imageGen",
+      input: { ...body, chargeUserIds: [chargeUserId] },
+      sessionId: "server",
+    };
+  }
   if (!bearer) throw new Error("no end-user token and UGLY_BOT_TOKEN not set");
-  const t0 = Date.now();
   const res = await fetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       "Authorization": `Bearer ${bearer}`,
     },
-    body: JSON.stringify({ model, messages, options: { maxTokens } }),
+    body: JSON.stringify(payload),
   });
-  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const raw = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  // `/request` wraps the op's output in `{ result }`; keep `error` visible.
+  const inner = raw.result;
+  const data =
+    !userToken && inner && typeof inner === "object"
+      ? { ...(inner as Record<string, unknown>), error: raw.error }
+      : raw;
+  return { res, data };
+}
+
+/** Exported for unit-testing the billing route. */
+export async function uglyBotTextGen(
+  model: string,
+  messages: { role: string; content: string }[],
+  maxTokens: number,
+  /** Who pays when no session token is in scope: the message's sender. */
+  chargeUserId: string | null = null,
+): Promise<{ text: string; usage: MsgTelemetry }> {
+  const t0 = Date.now();
+  const { res, data } = await uglyBotAi(
+    "text",
+    { model, messages, options: { maxTokens } },
+    chargeUserId,
+  );
   // Carry the HTTP status on the thrown error so callers can distinguish a
   // payment failure (402 — payer out of credits) from a model/other error and
   // surface the right message. ugly.bot returns `{ error }` on both non-2xx and
@@ -347,44 +389,35 @@ async function persistGeneratedImage(
 // usage, so an image turn moves the SPENT/MESSAGES meter like a text turn does
 // (it previously reported nothing and the meter looked frozen). `url` is '' on
 // failure.
-async function uglyBotImageGen(
+export async function uglyBotImageGen(
   model: string,
   prompt: string,
   size: string,
   /** Reference image URLs for img2img / composition (see extractRefImages). */
   images: string[] = [],
+  /** Who pays when no session token is in scope: the message's sender. */
+  chargeUserId: string | null = null,
 ): Promise<{ url: string; usage: MsgTelemetry }> {
-  const env =
-    (globalThis as { process?: { env?: Record<string, string | undefined> } })
-      .process?.env ?? {};
-  const base =
-    env.UGLY_BOT_LOCAL === "1"
-      ? "http://localhost:3000"
-      : (env.UGLY_BOT_URL ?? "https://ugly.bot");
-  const userToken = getUserToken();
-  const endpoint = userToken
-    ? `${base}/v1/ai/user-billed/image`
-    : `${base}/v1/ai/image`;
-  const bearer = userToken ?? env.UGLY_BOT_TOKEN;
-  if (!bearer) throw new Error("no end-user token and UGLY_BOT_TOKEN not set");
   const t0 = Date.now();
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${bearer}`,
-    },
-    body: JSON.stringify({
+  const { res, data } = await uglyBotAi(
+    "image",
+    {
       model,
       prompt,
       options: {
         aspectRatio: size,
         ...(images.length ? { images } : {}),
       },
-    }),
-  });
-  if (!res.ok) throw new Error(`imageGen HTTP ${res.status}`);
-  const data = (await res.json()) as Record<string, unknown>;
+    },
+    chargeUserId,
+  );
+  if (!res.ok) {
+    const err = new Error(`imageGen HTTP ${res.status}`) as Error & {
+      status?: number;
+    };
+    err.status = res.status;
+    throw err;
+  }
   if (data.error)
     throw new Error(
       typeof data.error === "string" ? data.error : JSON.stringify(data.error),
@@ -774,7 +807,7 @@ export async function triggerBotReplies(
           botId,
           history,
           model,
-          textGen: uglyBotTextGen,
+          textGen: (m, msgs, max) => uglyBotTextGen(m, msgs, max, senderUserId),
           mode: cfg.mode === "deep" ? "deep" : "quick",
           // Bill web retrieval to the chatting user, same as textGen.
           ...(searchUserToken ? { userToken: searchUserToken } : {}),
@@ -842,6 +875,7 @@ export async function triggerBotReplies(
             prompt,
             cfg.imageSize ?? "square",
             refs,
+            senderUserId,
           );
           if (out.url) {
             // Store the bytes in R2 and reference the URL. Embedding the raw
@@ -897,6 +931,7 @@ export async function triggerBotReplies(
           // MAX_TOKENS response, which fell through to the echo fallback. Give the
           // reasoning + a real reply ample room.
           4096,
+          senderUserId,
         );
         reply = out.text;
         usage = out.usage;
