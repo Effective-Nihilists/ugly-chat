@@ -268,8 +268,12 @@ describe("Chat MCP tools", () => {
     const s = setup();
     s.addConversation("c1", ["alice", "bob"]);
     expect(
-      await s.call("send_message", { conversationId: "c1", text: "on my way" }),
-    ).toEqual({ conversationId: "c1", messageId: "c1:new" });
+      await s.call("send_message", {
+        to: "Name of bob",
+        conversationId: "c1",
+        text: "on my way",
+      }),
+    ).toEqual({ sent: true, conversationId: "c1", messageId: "c1:new" });
     expect(engineCreate).toHaveBeenCalledWith(
       {
         conversationId: "c1",
@@ -283,16 +287,78 @@ describe("Chat MCP tools", () => {
     const s = setup();
     s.addConversation("c1", ["bob"]);
     await expect(
-      s.call("send_message", { conversationId: "c1", text: "let me in" }),
+      s.call("send_message", {
+        to: "Title c1",
+        conversationId: "c1",
+        text: "let me in",
+      }),
     ).rejects.toThrow(/member/);
     // Over MCP the refusal is an isError tool result, not a success.
     const rpc = mounted(s.tools);
     const result = await rpc("tools/call", {
       name: "send_message",
-      arguments: { conversationId: "c1", text: "let me in" },
+      arguments: { to: "Title c1", conversationId: "c1", text: "let me in" },
     });
     expect(result.isError).toBe(true);
     expect(engineCreate).not.toHaveBeenCalled();
+  });
+
+  it("send_message puts the recipient first and requires it", async () => {
+    const s = setup();
+    const send = s.tools.find((t) => t.name === "send_message")!;
+    const shape = Object.keys(
+      (send.input as unknown as { shape: Record<string, unknown> }).shape,
+    );
+    expect(shape[0]).toBe("to");
+    expect(
+      send.input.safeParse({ conversationId: "c1", text: "hi" }).success,
+    ).toBe(false);
+  });
+
+  it("send_message accepts the chat's title in any case and spacing", async () => {
+    const s = setup();
+    s.addConversation("g1", ["alice", "bob", "carol"]);
+    expect(
+      await s.call("send_message", {
+        to: "  title   G1 ",
+        conversationId: "g1",
+        text: "hi all",
+      }),
+    ).toMatchObject({ sent: true });
+  });
+
+  it("send_message refuses a recipient that is not this chat, and sends nothing", async () => {
+    const s = setup();
+    s.addConversation("c1", ["alice", "bob"]);
+    const out = (await s.call("send_message", {
+      to: "Alex Smith",
+      conversationId: "c1",
+      text: "running late",
+    })) as { sent: boolean; error: string };
+    expect(out.sent).toBe(false);
+    expect(out.error).toMatch(/Not sent/);
+    expect(out.error).toContain('"Name of bob"');
+    expect(engineCreate).not.toHaveBeenCalled();
+  });
+
+  it("send_message will not name a group by one of its members", async () => {
+    const s = setup();
+    s.addConversation("g1", ["alice", "bob", "carol"]);
+    const out = (await s.call("send_message", {
+      to: "Name of bob",
+      conversationId: "g1",
+      text: "hi",
+    })) as { sent: boolean };
+    expect(out.sent).toBe(false);
+    expect(engineCreate).not.toHaveBeenCalled();
+  });
+
+  it("a mismatch in someone else's chat reveals no names", async () => {
+    const s = setup();
+    s.addConversation("c1", ["bob", "carol"]);
+    await expect(
+      s.call("send_message", { to: "x", conversationId: "c1", text: "hi" }),
+    ).rejects.toThrow(/member/);
   });
 
   it("never returns a webhook secret or other server-only field", async () => {
@@ -311,7 +377,11 @@ describe("Chat MCP tools", () => {
       await s.call("list_conversations", {}),
       await s.call("read_conversation", { conversationId: "c1" }),
       await s.call("search_messages", { query: "secret" }),
-      await s.call("send_message", { conversationId: "c1", text: "hi" }),
+      await s.call("send_message", {
+        to: "Title c1",
+        conversationId: "c1",
+        text: "hi",
+      }),
     ];
     const text = JSON.stringify(outputs);
     expect(text).toContain("secret plans");

@@ -17,7 +17,15 @@ import { requireMember } from "./readGuard";
 // conversationMessageCreate, which refuses non-members. Outputs are built
 // field by field, so no server-only field (webhookSecret, webhookUrl,
 // telemetry, ...) can ride along. No tool calls an LLM; a sent message may
-// wake the conversation's bots, as any message does.
+// wake the conversation's bots, as any message does (billed to the sender,
+// see server/bots.ts).
+//
+// Results and errors (the fleet's MCP convention): "nothing found" is an empty
+// list; a refusal the agent should explain comes back as an `error` sentence
+// it can say. Once ugly-app's `McpToolError` is released, those refusals
+// become `throw new McpToolError(text)`, which reaches the agent as the
+// tool's error text. Any other throw (e.g. "not a member") reaches the agent
+// only as "Tool failed".
 
 type ChatHandlers = RequestHandlers<typeof requests>;
 
@@ -42,6 +50,76 @@ export const MCP_READ_MAX = 100;
 export const MCP_SEARCH_LIMIT = 20;
 
 const ConversationId = z.string().min(1).max(200);
+
+/** Most members whose names `send_message` checks `to` against. */
+const RECIPIENT_MEMBER_LIMIT = 200;
+
+/** Case, accents, punctuation and spacing don't matter when matching `to`. */
+export function normalizeName(s: string): string {
+  return s
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+/**
+ * Who a message in this conversation reaches, as names a person would say:
+ * the chat's titles (the caller's sidebar title and the conversation's own),
+ * plus, in a one-to-one chat (a DM or a bot chat), the other member's name.
+ * A group is named by its title only, so "to: Alex" can never stand for a
+ * group Alex happens to be in.
+ */
+async function recipientNames(
+  db: Pick<DbSurface, "getDoc" | "getDocs">,
+  names: ChatMcpDeps["names"],
+  conversationId: string,
+  userId: string,
+): Promise<{ titles: string[]; others: string[] }> {
+  const [conv, mine, members] = await Promise.all([
+    db.getDoc(collections.conversation, conversationId),
+    db.getDocs(
+      collections.userConversation,
+      { userPrivateId: userId, conversationId },
+      { limit: 1 },
+    ),
+    db.getDocs(
+      collections.conversationUser,
+      { conversationId },
+      { limit: RECIPIENT_MEMBER_LIMIT },
+    ),
+  ]);
+  const titles = [mine[0]?.title, (conv as { title?: unknown } | null)?.title]
+    .filter((t): t is string => typeof t === "string" && t.trim() !== "")
+    .map((t) => t.trim());
+  const otherIds = [
+    ...new Set(members.map((m) => m.userId).filter((id) => id !== userId)),
+  ];
+  const byId = await names(otherIds);
+  const others = otherIds.map((id) => byId.get(id) ?? id);
+  return { titles: [...new Set(titles)], others };
+}
+
+/** Does `to` name this conversation? See recipientNames. */
+export function recipientMatches(
+  to: string,
+  r: { titles: string[]; others: string[] },
+): boolean {
+  const want = normalizeName(to);
+  if (!want) return false;
+  const same = (name: string) => normalizeName(name) === want;
+  if (r.titles.some(same)) return true;
+  if (r.others.length === 1) return same(r.others[0]!);
+  // An untitled group: `to` must name every other member.
+  if (r.titles.length === 0 && r.others.length > 1) {
+    return r.others.every((n) => {
+      const norm = normalizeName(n);
+      return norm !== "" && ` ${want} `.includes(` ${norm} `);
+    });
+  }
+  return false;
+}
 
 function iso(v: unknown): string | null {
   if (v instanceof Date) return v.toISOString();
@@ -138,19 +216,42 @@ export function chatMcpTools(deps: ChatMcpDeps): McpToolDef[] {
     defineMcpTool({
       name: "send_message",
       description:
-        "Send a text message as the user to one of their chats. Bots in the chat may reply.",
+        "Send a text message as the user to one of their chats. `to` is who receives it, exactly as list_conversations shows the chat's title, or the other person's (or bot's) name in a one-to-one chat; a `to` that does not match the chat is refused. Bots in the chat may reply.",
+      // `to` first: it leads the confirmation the user hears.
       input: z.object({
-        conversationId: ConversationId,
+        to: z.string().min(1).max(200),
         text: z.string().min(1).max(4000),
+        conversationId: ConversationId,
       }),
       safety: "confirm",
-      handler: async ({ conversationId, text }, { userId }) => {
+      handler: async ({ to, conversationId, text }, { userId }) => {
+        const db = getDb();
+        const recipients = await recipientNames(
+          db,
+          names,
+          conversationId,
+          userId,
+        );
+        if (!recipientMatches(to, recipients)) {
+          // Name the real recipients to members only (requireMember throws).
+          await requireMember(db, conversationId, userId);
+          const real = [...recipients.titles];
+          if (recipients.others.length === 1) real.push(recipients.others[0]!);
+          return {
+            sent: false,
+            conversationId,
+            error: `Not sent: this chat is not "${to}". It reaches ${
+              real.length ? real.map((n) => `"${n}"`).join(" or ") : "a group"
+            }. Check it is the chat the user meant; if it is, send again with \`to\` set to that name, and the user will be asked again.`,
+          };
+        }
         // Refuses a conversation the user is not in (requireMember).
         const msg = (await h.conversationMessageCreate(userId, {
           conversationId,
           message: { text, markdown: text },
         })) as { _id?: unknown } | null;
         return {
+          sent: true,
           conversationId,
           messageId: typeof msg?._id === "string" ? msg._id : null,
         };
