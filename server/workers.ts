@@ -11,6 +11,7 @@ import {
   SessionDO,
   createWorkersApp,
   getAppContext,
+  mountMcp,
 } from "ugly-app/server/adapter/workers";
 
 import { messages, requests } from "../shared/api";
@@ -22,6 +23,8 @@ import { createChatReadGuard } from "./readGuard";
 import { d1Migrations } from "./migrations-d1";
 import { registerAppApi } from "./appApi";
 import { withUserPublic } from "./userPublic";
+import { chatMcpTools } from "./mcp";
+import { resolveProfiles } from "./profiles";
 
 // Owner alerts and the daily digest go to this address (ugly-app's
 // getAdminEmail reads ADMIN_EMAIL). ugly.bot no longer gives apps a user's
@@ -35,13 +38,29 @@ const getFullDb = () => {
 };
 const getDb = (): DbSurface => getFullDb();
 
+const chatHandlers = createChatHandlers(getDb);
+
 const app = createWorkersApp(
   { requests, messages },
-  createChatHandlers(getDb),
+  chatHandlers,
   // Attach the real ugly.bot-backed getter to the `userPublic` collection (the
   // shared def carries only a table-less placeholder getter).
   withUserPublic(collections),
   (cfg) => {
+    // The user's conversations for Ugly Studio's agent (`/.well-known/mcp`,
+    // `POST /mcp`); mounted first so no raw route can shadow it.
+    mountMcp(cfg, {
+      name: "chat",
+      title: "Ugly Chat",
+      tools: chatMcpTools({
+        handlers: chatHandlers,
+        getDb,
+        names: async (ids) =>
+          new Map(
+            (await resolveProfiles(getDb(), ids)).map((p) => [p.id, p.name]),
+          ),
+      }),
+    });
     cfg.setWorkers(cronTasks, cronHandlers);
     // The framework's generic reads (storeGet*, trackDoc/trackDocs) only check
     // sign-in; this limits conversations, messages and membership to members
