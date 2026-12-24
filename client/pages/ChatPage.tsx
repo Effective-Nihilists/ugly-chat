@@ -28,6 +28,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import {
+  Button,
   useApp,
   uploadBlob,
   promoteBlob,
@@ -57,7 +58,6 @@ import type {
   ChatTypingEntry,
 } from "ugly-app/conversation/shared";
 import type { DBObject } from "ugly-app/shared";
-import type { UserConversation } from "../../shared/collections";
 import { type VideoCallHandle } from "../components/VideoCall";
 import { CallLayout } from "../components/CallLayout";
 import { VoiceProvider, useVoice } from "../components/VoiceProvider";
@@ -1129,7 +1129,13 @@ export default function ChatPage({
   // The user pulls older history in on demand via ChatView's "Load more".
   const [msgLimit, setMsgLimit] = useState(INITIAL_MSG_LIMIT);
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
-  const [, setReady] = useState(false);
+  const [ready, setReady] = useState<{
+    roomId: string;
+    userId: string;
+    allowed: boolean;
+  }>();
+  const currentRoom =
+    ready?.roomId === roomId && ready.userId === userId ? ready : undefined;
   const [title, setTitle] = useState("Conversation");
   const [convImage, setConvImage] = useState<unknown>(null);
   const [profiles, setProfiles] = useState<Record<string, ChatUser>>({});
@@ -1208,7 +1214,7 @@ export default function ChatPage({
 
   useEffect(() => {
     openedAtRef.current = Date.now();
-    setReady(false);
+    setReady(undefined);
     setMessages([]);
     setMsgLimit(INITIAL_MSG_LIMIT);
     setHasMoreMessages(false);
@@ -1227,6 +1233,7 @@ export default function ChatPage({
     // cancellation happens on another tick, during an await).
     const cancel = { current: false };
     const isCancelled = (): boolean => cancel.current;
+    let readyForTracking = false;
     void (async () => {
       try {
         // ONLY the shared Demo Room is auto-created/joined. Real conversations
@@ -1248,13 +1255,17 @@ export default function ChatPage({
             .request("conversationJoin", { conversationId: roomId })
             .catch(() => undefined);
         }
-        // Authoritative title from the denormalized per-user row (same source as
-        // the sidebar) — a direct read so the header is correct on first paint.
-        const uc = await socket.getDoc<UserConversation>(
-          "userConversation",
-          `${userId}:${roomId}`,
-        );
-        if (!isCancelled() && uc?.title) {
+        const uc = (await socket.request("conversationPrepare", {
+          conversationId: roomId,
+        })) as { allowed: boolean; title?: string };
+        if (isCancelled()) return;
+        if (!uc.allowed) {
+          setReady({ roomId, userId, allowed: false });
+          return;
+        }
+        readyForTracking = true;
+        setReady({ roomId, userId, allowed: true });
+        if (uc.title) {
           setTitle(uc.title);
         } else if (!isCancelled()) {
           // DM with no title → show the other participant's name (ugly.bot
@@ -1279,7 +1290,12 @@ export default function ChatPage({
           }
         }
       } catch (err) {
+        if (isCancelled()) return;
         console.error("[ChatPage] ensure room failed", err);
+        if (!readyForTracking) {
+          setReady({ roomId, userId, allowed: false });
+          return;
+        }
       }
       if (isCancelled()) return;
       unsubConv = socket.trackDoc<ConversationDoc>(
@@ -1319,7 +1335,6 @@ export default function ChatPage({
       );
       // Messages are tracked in their own effect below (so "Load more" can grow
       // the window without re-running this conversation setup).
-      setReady(true);
     })();
     return () => {
       cancel.current = true;
@@ -1370,6 +1385,7 @@ export default function ChatPage({
   // display; `hasMore` is true while we're getting a full window (older history
   // likely remains). Marking-read + read-state refresh ride along on each batch.
   useEffect(() => {
+    if (!currentRoom?.allowed) return;
     const unsub = socket.trackDocs<MessageDoc>(
       "message",
       {
@@ -1416,7 +1432,7 @@ export default function ChatPage({
     return () => {
       unsub();
     };
-  }, [socket, roomId, msgLimit]);
+  }, [socket, roomId, msgLimit, currentRoom, userId]);
 
   // Resolve participant profiles (real names + avatars). Also resolve membership
   // system-message targets (`systemParam`) so we can name them.
@@ -3036,6 +3052,23 @@ export default function ChatPage({
         : null}
     </div>
   );
+
+  if (currentRoom?.allowed === false)
+    return (
+      <div role="alert" style={{ padding: 24 }}>
+        <p>This conversation is unavailable.</p>
+        <Button
+          type="button"
+          data-id="unavailable-back"
+          aria-label="Back to chats"
+          onClick={() => {
+            router.push("", {});
+          }}
+        >
+          Back to chats
+        </Button>
+      </div>
+    );
 
   // Provide one shared TTS instance (ugly.bot WebSocket) to the message bubbles
   // when an ugly.bot socket is available; otherwise the speaker affordance is

@@ -304,6 +304,20 @@ export function createChatHandlers(
       return withClientConversation(conv);
     },
 
+    // Opening a stale link must never create a DM or subscribe a nonmember.
+    // Move legacy secrets before the client's first live document request.
+    conversationPrepare: async (userId, { conversationId }) => {
+      const db = getDb();
+      if (!(await memberRole(db, conversationId, userId)))
+        return { allowed: false };
+      await moveLegacyWebhook(db, conversationId);
+      const row = await db.getDoc(
+        collections.userConversation,
+        `${userId}:${conversationId}`,
+      );
+      return { allowed: true, ...(row?.title ? { title: row.title } : {}) };
+    },
+
     conversationLoad: async (userId, input) => {
       // An existing conversation opens only for its members (the engine hands
       // anyone a viewer role, and `joinChat` would add them). An id that is

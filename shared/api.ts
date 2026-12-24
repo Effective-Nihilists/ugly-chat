@@ -64,6 +64,11 @@ export const requests = defineRequests({
     output: z.any(),
   }),
 
+  conversationPrepare: authReq({
+    input: z.object({ conversationId: z.string().min(1) }),
+    output: z.object({ allowed: z.boolean(), title: z.string().optional() }),
+  }),
+
   conversationLoad: authReq({
     input: z.object({ conversationOrUserId: z.string() }).catchall(z.unknown()),
     output: z.any(),

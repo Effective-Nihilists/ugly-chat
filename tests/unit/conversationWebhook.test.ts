@@ -248,3 +248,24 @@ describe("conversationLoad", () => {
     ).not.toHaveProperty("webhookSecret");
   });
 });
+
+describe("conversationPrepare", () => {
+  it("denies stale links and prepares legacy rows only for members", async () => {
+    const { db, tables } = memDb();
+    const h = createChatHandlers(() => db) as unknown as Record<
+      string,
+      (u: string, i: unknown) => Promise<unknown>
+    >;
+    const prepare = (user: string, conversationId: string) =>
+      h.conversationPrepare!(user, { conversationId });
+    expect(await prepare("B", "legacy")).toEqual({ allowed: false });
+    expect(await prepare("A", "missing")).toEqual({ allowed: false });
+    expect(tables.get(collections.conversation)!.get("legacy")).toHaveProperty(
+      "webhookSecret",
+    );
+    expect(await prepare("A", "legacy")).toEqual({ allowed: true });
+    expect(
+      tables.get(collections.conversation)!.get("legacy"),
+    ).not.toHaveProperty("webhookSecret");
+  });
+});
